@@ -44,6 +44,8 @@
 #                       (or set OLLAMA_EXPECTED_TEAM_ID; install-ollama-macos.sh
 #                       saves it to ~/.config/ollama-gemma4/team-id, read here)
 #   --offline           skip the checks that need the internet
+#   --debug             print every command as it runs (to stderr), to see
+#                       exactly where and why something failed
 #   -h, --help          show this help
 #
 # Exit status: 0 no failures, 1 at least one failure, 2 bad usage.
@@ -231,6 +233,7 @@ while [ $# -gt 0 ]; do
     --test)        DO_TEST=1 ;;
     --quick)       QUICK=1 ;;
     --offline)     OFFLINE=1 ;;
+    --debug)       DEBUG=1 ;;
     --verify-file) need_value "$1" "${2:-}"; VERIFY_FILE=$2; shift ;;
     --release)     need_value "$1" "${2:-}"; RELEASE=$2; shift ;;
     --team-id)     need_value "$1" "${2:-}"; EXPECTED_TEAM_ID=$2; TEAM_ID_SRC="--team-id"; shift ;;
@@ -239,6 +242,10 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ "${DEBUG:-0}" = "1" ]; then
+  PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
+  set -x
+fi
 
 name_re='^([A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9._-]+)?$'
 if ! [[ $MODEL =~ $name_re ]]; then

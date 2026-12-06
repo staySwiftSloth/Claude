@@ -26,7 +26,7 @@ llm/scripts/install-ollama-macos.sh            # install 0.40.21 if Ollama.app i
 llm/scripts/install-ollama-macos.sh --force    # install 0.40.21 even if a newer-than-minimum Ollama is there
 ```
 
-Options: `--version X.Y.Z` (must be 0.40.0 or later), `--force`, `--team-id ID` (expected signer; default `KNOWN_TEAM_ID`), `--dir PATH` (default `/Applications`).
+Options: `--version X.Y.Z` (must be 0.40.0 or later), `--force`, `--debug` (print every command with its line number to stderr; both scripts take it), `--team-id ID` (expected signer; default `KNOWN_TEAM_ID`), `--dir PATH` (default `/Applications`).
 
 What it does:
 1. Checks macOS 27+, Apple silicon (not under Rosetta), built-in tools, that the install folder is writable, and free disk. It reads the version of `Ollama.app` in the install folder. An `ollama` elsewhere on PATH (Homebrew, a copied binary) is reported but never counts as installed, because it cannot be checked as Ollama's notarized app.

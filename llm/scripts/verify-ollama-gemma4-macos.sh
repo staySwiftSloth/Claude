@@ -2,28 +2,40 @@
 #
 # verify-ollama-gemma4-macos.sh
 #
-# Checks that a Mac is ready to run Gemma 4 26B-A4B in Ollama, and verifies
-# where Ollama and the model came from:
+# Checks that a Mac is ready to run Gemma 4 26B-A4B in Ollama on Apple's MLX
+# engine, downloads the MLX build that the installed Ollama can run (--pull),
+# and verifies where Ollama and the model came from:
 #
 #   1. System   macOS version, Apple silicon (not Rosetta), RAM, GPU memory
 #               limit, free disk, Low Power Mode
 #   2. Tools    the built-in commands these checks use, and the ollama CLI
 #   3. Ollama   install origin, Apple code signature, notarization, Team ID,
-#               version (Gemma 4 and MLX minimums) and latest release
+#               version (Gemma 4 and MLX minimums), the MLX engine library,
+#               latest release
 #   4. Server   running, same version as the CLI, not exposed to the network
-#   5. Model    pulled, which engine variant you have (MLX or llama.cpp),
-#               matches the Ollama registry, and every model file re-hashed
-#               against the SHA-256 it is named after
+#   5. Model    which tag gives the MLX build with this Ollama, pulled (or
+#               pulls it with --pull), which engine variant you have (MLX or
+#               GGUF), matches the Ollama registry, and every model file
+#               re-hashed against the SHA-256 it is named after
 #   6. Test     (only with --test) loads the model, measures tokens/second,
 #               how much of it runs on the GPU and which engine served it
+#
+# The build it picks on Apple silicon when you do not pass --model:
+#   Ollama 0.40.0 and later  gemma4:26b, pulled with --runner mlx: the pull
+#                            fails rather than fall back to the GGUF build
+#   Ollama 0.21.0 to 0.39.x  gemma4:26b-mlx: on these versions only
+#                            safetensors tags run on MLX, and gemma4:26b is GGUF
+#   Ollama 0.20.x            none: no MLX for Gemma 4, so update Ollama first
 #
 # By default the script only reads: it changes nothing. --pull downloads the
 # model and --test loads it into memory. Written for the bash 3.2 that ships
 # with macOS; it needs nothing that macOS does not already include.
 #
 # Usage: verify-ollama-gemma4-macos.sh [options]
-#   --model NAME        model to check (default: gemma4:26b)
-#   --pull              pull the model if it is missing
+#   --model NAME        model to check (default: the MLX build of gemma4:26b
+#                       for the installed Ollama, as listed above)
+#   --pull              pull the model if it is missing, or if a GGUF copy
+#                       is stored where the MLX build was picked
 #   --test              run a short prompt and report speed and GPU use
 #   --quick             skip re-hashing the model files (saves ~30-60 s)
 #   --verify-file PATH  verify a downloaded Ollama.dmg, Ollama-darwin.zip or
@@ -38,29 +50,41 @@
 #
 # Exit status: 0 no failures, 1 at least one failure, 2 bad usage.
 #
-# Sources for the thresholds (see llm/ in this repo for details):
-#   macOS 14+ ............ ollama/ollama docs/macos.mdx
-#   Signing identifiers .. ollama/ollama scripts/build_darwin.sh
-#   sha256sum.txt ........ ollama/ollama .github/workflows/release.yaml
-#   Model store layout ... ollama/ollama manifest/paths.go
-#   MLX by default ....... ollama/ollama release v0.40.0 ("on Apple Silicon,
-#                          model architectures supported by the MLX runtime
-#                          will automatically run on MLX"; gemma4 is listed)
-#   Engine variants ...... a tag can be a manifest list with one variant per
-#                          engine; Apple silicon prefers mlx, then llamacpp,
-#                          then ggml, and a pull fetches only that one
-#                          (manifest/manifest.go runnerPreferences,
-#                          server/images.go PullModel). /api/tags, /api/show
-#                          and /api/ps report the runner (api/types.go).
+# Sources (github.com/ollama/ollama at the release tags named; file and line
+# references are in llm/scripts/README.md):
+#   macOS 14+ ............ docs/macos.mdx
+#   Signing identifiers .. scripts/build_darwin.sh
+#   sha256sum.txt ........ .github/workflows/release.yaml
+#   Model store layout ... manifest/paths.go
+#   Gemma 4 .............. v0.20.0 adds model/models/gemma4 (GGUF)
+#   Gemma 4 on MLX ....... v0.21.0 adds x/models/gemma4 for the MLX runner,
+#                          which runs safetensors models only (IsMLX)
+#   MLX by default ....... v0.40.0: a tag can be a manifest list with one
+#                          variant per engine; Apple silicon prefers mlx,
+#                          then llamacpp, then ggml, and a pull fetches only
+#                          that one (manifest/manifest.go runnerPreferences,
+#                          server/images.go PullModel). The pull API's
+#                          "runner" field and the hidden --runner flag ask for
+#                          one engine. /api/tags, /api/show and /api/ps report
+#                          the runner (api/types.go). Release notes: "on
+#                          Apple Silicon, model architectures supported by
+#                          the MLX runtime will automatically run on MLX".
+#   MLX engine library ... libmlxc.dylib, in an mlx_metal_v* folder next to
+#                          the ollama binary (the app's Contents/Resources);
+#                          Metal 4 builds need macOS 26 (mlx/dynamic.go)
 #   Old copies ........... v0.40.2 upgraded older local models in the
 #                          background; v0.40.3 paused that, so a copy pulled
-#                          before 0.40 stays on llama.cpp until pulled again.
-#   Ollama 0.20.0 for Gemma 4 and 16-19 GB for gemma4:26b come from release
-#   write-ups and the ollama.com tag page.
+#                          before 0.40 stays GGUF until pulled again.
+#   Download checks ...... Ollama hashes every file as it downloads and
+#                          deletes any that does not match its SHA-256
+#                          (server/images.go verifyBlob, transfer/download.go)
+#   16-19 GB for gemma4:26b and 18 GB for gemma4:26b-mlx come from the
+#   ollama.com tag page.
 
 # ---------------------------------------------------------------- settings --
 
 MODEL="gemma4:26b"
+MODEL_AUTO=1   # pick the MLX build for the installed Ollama; 0 once --model is given
 DO_PULL=0
 DO_TEST=0
 QUICK=0
@@ -70,8 +94,9 @@ RELEASE=""
 EXPECTED_TEAM_ID="${OLLAMA_EXPECTED_TEAM_ID:-}"
 
 MIN_MACOS_MAJOR=14
-MIN_OLLAMA="0.20.0"
-REC_OLLAMA="0.40.0"   # Gemma 4 runs on MLX by default from here
+MIN_OLLAMA="0.20.0"         # Gemma 4
+MLX_GEMMA4_OLLAMA="0.21.0"  # Gemma 4 on the MLX engine, from safetensors tags (gemma4:26b-mlx)
+REC_OLLAMA="0.40.0"         # gemma4:26b has an MLX build, picked by default on Apple silicon
 MIN_RAM_GB=24
 REC_RAM_GB=32
 MODEL_GB_DEFAULT=19
@@ -171,6 +196,18 @@ free_gib() {
 
 digests_in() { grep -oE 'sha256[:-][0-9a-f]{64}' "$1" 2>/dev/null | sed -E 's/^sha256[:-]//' | sort -u; }
 
+# set_model NAME: the model to check, split into BASE (namespace/name), TAG,
+# NS, MNAME and FULL (name:tag). MLX_ALT is the MLX-only tag of the same model
+# where this script knows one.
+set_model() {
+  MODEL=$1
+  case $MODEL in *:*) BASE=${MODEL%%:*}; TAG=${MODEL#*:} ;; *) BASE=$MODEL; TAG=latest ;; esac
+  case $BASE in */*) NS=${BASE%%/*}; MNAME=${BASE#*/} ;; *) NS=library; MNAME=$BASE ;; esac
+  FULL="$BASE:$TAG"
+  MLX_ALT=""
+  if [ "$BASE" = "gemma4" ] && [ "$TAG" = "26b" ]; then MLX_ALT="gemma4:26b-mlx"; fi
+}
+
 # -------------------------------------------------------------- arguments --
 
 need_value() {
@@ -179,7 +216,7 @@ need_value() {
 
 while [ $# -gt 0 ]; do
   case $1 in
-    --model)       need_value "$1" "${2:-}"; MODEL=$2; shift ;;
+    --model)       need_value "$1" "${2:-}"; MODEL=$2; MODEL_AUTO=0; shift ;;
     --pull)        DO_PULL=1 ;;
     --test)        DO_TEST=1 ;;
     --quick)       QUICK=1 ;;
@@ -204,9 +241,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
   printf 'This script is for macOS.\n' >&2; exit 2
 fi
 
-case $MODEL in *:*) BASE=${MODEL%%:*}; TAG=${MODEL#*:} ;; *) BASE=$MODEL; TAG=latest ;; esac
-case $BASE in */*) NS=${BASE%%/*}; MNAME=${BASE#*/} ;; *) NS=library; MNAME=$BASE ;; esac
-FULL="$BASE:$TAG"
+set_model "$MODEL"
 
 RAW_HOST=${OLLAMA_HOST:-$(launchctl_env OLLAMA_HOST)}
 MODELS_DIR=${OLLAMA_MODELS:-$(launchctl_env OLLAMA_MODELS)}
@@ -215,9 +250,10 @@ MODELS_DIR=${MODELS_DIR:-$HOME/.ollama/models}
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/verify-ollama.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
-OLLAMA_BIN=""; CLI_VER=""; APP=""; APP_TEAM=""; SERVER_UP=0; URL=""
-RAM_GB=0; FREE_GB=""; MODEL_PRESENT=0; LOCAL_DIGEST=""; IS_ARM=0
-ENTRY=""; PULLED_RUNNER=""; PULLED_FMT=""
+OLLAMA_BIN=""; CLI_VER=""; SRV_VER=""; OLL_VER=""; APP=""; APP_TEAM=""
+SERVER_UP=0; URL=""; RAM_GB=0; FREE_GB=""; NEED_GB=0; IS_ARM=0
+MODEL_PRESENT=0; REG=""; ENTRY=""; PULLED_RUNNER=""; PULLED_FMT=""
+ENGINE=""; AVAIL=""; REG_RUNNERS=""; PULL_RUNNER=""; PICK_NOTE=""; NO_MLX=0
 
 ollama_url() {
   local h=$RAW_HOST scheme=http host port=11434
@@ -437,13 +473,19 @@ check_install() {
   if [ -z "$CLI_VER" ]; then
     warn "Could not read the Ollama version"
   elif ver_ge "$CLI_VER" "$REC_OLLAMA"; then
-    pass "Ollama $CLI_VER (runs Gemma 4 on the MLX engine by default from $REC_OLLAMA)"
+    pass "Ollama $CLI_VER: gemma4:26b has an MLX build, the default on Apple silicon (from $REC_OLLAMA)"
+  elif ver_ge "$CLI_VER" "$MLX_GEMMA4_OLLAMA"; then
+    warn "Ollama $CLI_VER runs Gemma 4 on MLX only from the gemma4:26b-mlx tag (experimental before $REC_OLLAMA); gemma4:26b is the GGUF build here" \
+      "update Ollama from its menu bar icon (or download the latest release); until then this script uses gemma4:26b-mlx"
   elif ver_ge "$CLI_VER" "$MIN_OLLAMA"; then
-    warn "Ollama $CLI_VER runs Gemma 4 on llama.cpp; Gemma 4 runs on the faster MLX engine by default only from $REC_OLLAMA" \
-      "update Ollama from its menu bar icon (or download the latest release), then run: ollama pull $MODEL"
+    warn "Ollama $CLI_VER runs Gemma 4 only as a GGUF build (MLX support for Gemma 4 starts at $MLX_GEMMA4_OLLAMA, the default from $REC_OLLAMA)" \
+      "update Ollama from its menu bar icon, or download the latest release"
   else
     fail "Ollama $CLI_VER is too old for Gemma 4 (needs $MIN_OLLAMA or later)" \
       "update Ollama from its menu bar icon, or download the latest release"
+  fi
+  if [ "$IS_ARM" = "1" ] && [ -n "$CLI_VER" ] && ver_ge "$CLI_VER" "$MLX_GEMMA4_OLLAMA"; then
+    check_mlx_runtime "$cli_real"
   fi
 
   if [ "$OFFLINE" = "1" ]; then return; fi
@@ -460,24 +502,56 @@ check_install() {
   fi
 }
 
+# check_mlx_runtime BINARY: Ollama loads its MLX engine from libmlxc.dylib. It
+# looks in lib/ollama next to the binary, ../lib/ollama and the binary's own
+# folder (the app's Contents/Resources), first in mlx_metal_v* folders (newest
+# first; Metal 4 builds need macOS 26), then in the folder itself
+# (mlx/dynamic.go libOllamaRoots, tryLoadFromMLXSubdirs, isCompatibleMLXVariant).
+check_mlx_runtime() {
+  local dir root v n os_major found=""
+  dir=$(dirname "$1")
+  os_major=$(sw_vers -productVersion 2>/dev/null); os_major=${os_major%%.*}
+  for root in "$dir/lib/ollama" "$dir/../lib/ollama" "$dir"; do
+    for v in "$root"/mlx_metal_v*; do   # sorted, so the newest usable one wins
+      n=${v##*_v}
+      case $n in ''|*[!0-9]*) continue ;; esac
+      if [ ! -f "$v/libmlxc.dylib" ]; then continue; fi
+      if [ "$n" -ge 4 ] && [ "${os_major:-0}" -lt 26 ] 2>/dev/null; then continue; fi
+      found="$v/libmlxc.dylib"
+    done
+    if [ -z "$found" ] && [ -f "$root/libmlxc.dylib" ]; then found="$root/libmlxc.dylib"; fi
+    if [ -n "$found" ]; then break; fi
+  done
+  if [ -n "$found" ]; then
+    pass "MLX engine library present: $found"
+  else
+    warn "No MLX engine library (libmlxc.dylib) for this macOS next to $1, so Ollama cannot run MLX models" \
+      "install the Ollama app from ollama.com/download; it ships the library in Contents/Resources/mlx_metal_v*"
+  fi
+}
+
 # ------------------------------------------------------------- 4. Server --
 
 check_server() {
   section "4. Ollama server"
-  local resp srv_ver
+  local resp
   URL=$(ollama_url)
   resp=$(curl -fsS --max-time 5 "$URL/api/version" 2>/dev/null)
-  srv_ver=$(printf '%s' "$resp" | ver_of)
-  if [ -n "$srv_ver" ]; then
+  SRV_VER=$(printf '%s' "$resp" | ver_of)
+  if [ -n "$SRV_VER" ]; then
     SERVER_UP=1
-    pass "Server answering at $URL (version $srv_ver)"
-    if [ -n "$CLI_VER" ] && [ "$srv_ver" != "$CLI_VER" ]; then
-      warn "Server version $srv_ver differs from the CLI ($CLI_VER)" \
+    pass "Server answering at $URL (version $SRV_VER)"
+    if [ -n "$CLI_VER" ] && [ "$SRV_VER" != "$CLI_VER" ]; then
+      warn "Server version $SRV_VER differs from the CLI ($CLI_VER)" \
         "quit Ollama from the menu bar and open it again, or stop old 'ollama serve' processes"
     fi
   else
     warn "No Ollama server answering at $URL" "open the Ollama app (open -a Ollama) or run 'ollama serve'"
   fi
+  # The server does the pull, and the CLI must know --runner: go by the
+  # lower of the two versions.
+  OLL_VER=${SRV_VER:-$CLI_VER}
+  if [ -n "$SRV_VER" ] && [ -n "$CLI_VER" ] && ! ver_ge "$CLI_VER" "$SRV_VER"; then OLL_VER=$CLI_VER; fi
   case $RAW_HOST in
     *0.0.0.0*|"*"*|*"[::]"*)
       warn "OLLAMA_HOST=$RAW_HOST: the API is open to your whole network with no password" \
@@ -503,19 +577,162 @@ fetch_manifest() {  # fetch_manifest ACCEPT OUTFILE
     "$REGISTRY/v2/$NS/$MNAME/manifests/$TAG" 2>/dev/null
 }
 
-# Re-hash every content-addressed file the manifest leads to. Small JSON files
-# (configs, manifest lists, referenced manifests) are followed in turn.
+# fetch_registry: the registry's manifest for the tag (a manifest list when the
+# tag has several engine variants). Sets REG to the saved file and REG_RUNNERS
+# to the engines it lists; REG is empty when offline or unreachable.
+fetch_registry() {
+  REG="$TMP/registry-manifest.json"; REG_RUNNERS=""
+  if [ "$OFFLINE" = "1" ]; then REG=""; return; fi
+  if ! fetch_manifest "application/vnd.ollama.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" "$REG" &&
+     ! fetch_manifest "application/vnd.docker.distribution.manifest.v2+json" "$REG"; then
+    REG=""; return
+  fi
+  REG_RUNNERS=$(grep -oE '"runner"[[:space:]]*:[[:space:]]*"[A-Za-z]+"' "$REG" | sed -E 's/.*"([A-Za-z]+)"$/\1/' |
+    tr '[:upper:]' '[:lower:]' | sort -u | tr '\n' ',' | sed 's/,$//')
+}
+
+# pick_model: which tag gives the MLX build with the installed Ollama (see the
+# header). Sets PULL_RUNNER (mlx when the pull must fetch only the MLX build),
+# NO_MLX and PICK_NOTE, and switches MODEL when no --model was given.
+pick_model() {
+  PULL_RUNNER=""; PICK_NOTE=""; NO_MLX=0
+  if [ "$IS_ARM" != "1" ] || [ -z "$OLL_VER" ]; then return; fi
+  if ver_ge "$OLL_VER" "$REC_OLLAMA"; then
+    PULL_RUNNER=mlx
+    PICK_NOTE="Ollama $OLL_VER: $MODEL is pulled with --runner mlx, so only the MLX build is downloaded, never the GGUF one"
+  elif [ "$MODEL_AUTO" = "1" ] && ver_ge "$OLL_VER" "$MLX_GEMMA4_OLLAMA"; then
+    set_model "gemma4:26b-mlx"
+    PICK_NOTE="Ollama $OLL_VER is older than $REC_OLLAMA, where gemma4:26b is still the GGUF build: using the MLX tag $MODEL instead"
+  elif [ "$MODEL_AUTO" = "1" ]; then
+    NO_MLX=1
+    PICK_NOTE="Ollama $OLL_VER is older than $MLX_GEMMA4_OLLAMA and has no MLX engine for Gemma 4: only the GGUF build can run until you update"
+  fi
+}
+
+# pull_cmd: the command that downloads $MODEL the way this script would.
+pull_cmd() {
+  if [ -n "$PULL_RUNNER" ]; then
+    printf 'ollama pull --runner %s %s' "$PULL_RUNNER" "$MODEL"
+  else
+    printf 'ollama pull %s' "$MODEL"
+  fi
+}
+
+# mlx_fix: the command that gets the MLX build of $MODEL with this Ollama.
+mlx_fix() {
+  if [ -z "$OLL_VER" ] || ver_ge "$OLL_VER" "$REC_OLLAMA"; then
+    printf 'ollama pull --runner mlx %s' "$MODEL"
+  elif [ -n "$MLX_ALT" ] && ver_ge "$OLL_VER" "$MLX_GEMMA4_OLLAMA"; then
+    printf 'ollama pull %s   (or update Ollama to %s+ and run: ollama pull --runner mlx %s)' "$MLX_ALT" "$REC_OLLAMA" "$MODEL"
+  else
+    printf 'update Ollama to %s or later, then run: ollama pull --runner mlx %s' "$REC_OLLAMA" "$MODEL"
+  fi
+}
+
+# pull_room: whether the download fits. Sets NEED_GB from the file sizes in the
+# registry's manifest when it lists them (a plain manifest does; a manifest list
+# does not, so the default size applies).
+pull_room() {
+  local reg_bytes
+  NEED_GB=$((MODEL_GB_DEFAULT + DISK_HEADROOM_GB))
+  if [ -n "$REG" ]; then
+    reg_bytes=$(grep -oE '"size"[[:space:]]*:[[:space:]]*[0-9]+' "$REG" | grep -oE '[0-9]+$' | awk '{ s += $1 } END { printf "%.0f", s }')
+    if [ "${reg_bytes:-0}" -gt 1073741824 ] 2>/dev/null; then
+      NEED_GB=$(( reg_bytes / 1073741824 + 1 + DISK_HEADROOM_GB ))
+    fi
+  fi
+  if [ -n "$FREE_GB" ] && ((FREE_GB < NEED_GB)); then
+    fail "Not enough free disk to pull it: ${FREE_GB} GB free, about ${NEED_GB} GB needed" \
+      "free up space, or point OLLAMA_MODELS at a bigger drive"
+    return 1
+  fi
+  return 0
+}
+
+# pull_model: download $MODEL (only its MLX build when PULL_RUNNER is mlx) and
+# turn Ollama's error messages into fixes. Ollama hashes every file as it
+# downloads and deletes any that does not match its SHA-256 (server/images.go
+# verifyBlob, transfer/download.go). Returns 0 when the pull finished.
+pull_model() {
+  local rc log="$TMP/pull.log" how="" args
+  if [ -z "$OLLAMA_BIN" ]; then fail "Cannot pull: Ollama is not installed"; return 1; fi
+  if [ "$SERVER_UP" = "0" ]; then
+    fail "Cannot pull: the Ollama server is not running" "open the Ollama app (open -a Ollama), then run this again"
+    return 1
+  fi
+  if [ "$NO_MLX" = "1" ]; then
+    fail "Not pulling: Ollama $OLL_VER cannot run Gemma 4 on MLX (that needs $MLX_GEMMA4_OLLAMA or later, and $REC_OLLAMA or later for gemma4:26b)" \
+      "update Ollama from its menu bar icon or ollama.com/download, then run this again with --pull"
+    return 1
+  fi
+  args=(pull)
+  if [ -n "$PULL_RUNNER" ]; then args=(pull --runner "$PULL_RUNNER"); how=" (MLX build only)"; fi
+  args=("${args[@]}" "$MODEL")
+  info "Pulling $MODEL$how with: ollama ${args[*]}"
+  info "Ollama checks the SHA-256 of every file as it downloads; this script re-checks them afterwards"
+  "$OLLAMA_BIN" "${args[@]}" 2>&1 | tee "$log"
+  rc=${PIPESTATUS[0]}
+  if [ "$rc" -eq 0 ]; then
+    pass "Pulled $MODEL$how"
+    return 0
+  fi
+
+  if grep -qi 'no compatible manifest' "$log"; then
+    fail "The registry has no MLX build of $MODEL that this Ollama can use (\"no compatible manifest found\")" \
+      "use a tag that has one (see ollama.com/library/$MNAME/tags${MLX_ALT:+, for example $MLX_ALT}), or run ollama pull $MODEL yourself for the GGUF build"
+  elif grep -qiE 'requires MLX support|MLX runtime is not available' "$log"; then
+    fail "This Ollama install has no MLX engine, and the MLX build needs it" \
+      "reinstall the Ollama app from ollama.com/download (it ships the MLX engine), then run this again"
+  elif grep -qi 'digest mismatch' "$log"; then
+    fail "A downloaded file did not match its SHA-256 (digest mismatch); Ollama deleted it" \
+      "run this again; if it repeats, check your network, VPN or proxy for something that alters downloads"
+  elif grep -qi 'unknown flag' "$log"; then
+    fail "This ollama command has no --runner option (it arrived with Ollama $REC_OLLAMA)" \
+      "update Ollama from its menu bar icon or ollama.com/download"
+  elif grep -qi 'requires ollama version' "$log"; then
+    fail "This model needs a newer Ollama than ${OLL_VER:-the one installed}" \
+      "update Ollama from its menu bar icon or ollama.com/download"
+  elif grep -qi 'file does not exist' "$log"; then
+    fail "The registry has no tag $FULL" "check the name on ollama.com/library/$MNAME/tags"
+  else
+    fail "ollama pull $MODEL failed (exit $rc)" "read the error above; running it again resumes where it stopped"
+  fi
+  return 1
+}
+
+# queue_of FILE: the files a manifest names, one "k:sha256hex" per line. k is c
+# for the child manifests of a manifest list (one per engine variant; only the
+# one you pulled is stored) and l for the config and layer files of a manifest.
+queue_of() {
+  local k=l
+  if grep -q '"manifests"[[:space:]]*:' "$1" 2>/dev/null; then k=c; fi
+  digests_in "$1" | sed "s/^/$k:/"
+}
+
+# verify_blobs MANIFEST: re-hash every content-addressed file the manifest
+# leads to. The list leads to its child manifest, which leads to the config and
+# the weights. A manifest is recognised by "schemaVersion", which every one
+# carries (manifest/manifest.go), so weight files that merely start with "{"
+# are not read as JSON.
 verify_blobs() {
-  local manifest=$1 queue seen="" d blob size actual
-  local ok=0 bad=0 missing=0 bytes=0 badlist=""
-  queue=$(digests_in "$manifest")
+  local manifest=$1 queue item kind d blob size actual n=0 seen=""
+  local ok=0 bad=0 missing=0 absent=0 bytes=0 badlist="" misslist=""
+  queue=$(queue_of "$manifest")
   while [ -n "$queue" ]; do
-    d=${queue%%"$NL"*}
+    item=${queue%%"$NL"*}
     if [[ $queue == *"$NL"* ]]; then queue=${queue#*"$NL"}; else queue=""; fi
+    kind=${item%%:*}; d=${item#*:}
     case $seen in *"$d"*) continue ;; esac
     seen="$seen $d"
     blob="$MODELS_DIR/blobs/sha256-$d"
-    if [ ! -f "$blob" ]; then missing=$((missing + 1)); continue; fi
+    if [ ! -f "$blob" ]; then
+      if [ "$kind" = "c" ]; then
+        absent=$((absent + 1))
+      else
+        missing=$((missing + 1)); misslist="$misslist sha256-${d:0:12}"
+      fi
+      continue
+    fi
     size=$(filesize "$blob")
     if [ "$QUICK" = "1" ]; then
       ok=$((ok + 1)); bytes=$((bytes + size))
@@ -527,79 +744,70 @@ verify_blobs() {
       else
         bad=$((bad + 1)); badlist="$badlist sha256-${d:0:12}"
       fi
+      n=$((n + 1))
+      if ((n % 250 == 0)); then printf '         ...%d files hashed\n' "$n"; fi
     fi
-    if ((size < 1048576)) && [ "$(head -c 1 "$blob")" = "{" ]; then
-      queue="$queue$NL$(digests_in "$blob")"
+    if ((size < 1048576)) && [ "$(head -c 1 "$blob")" = "{" ] && grep -q '"schemaVersion"' "$blob"; then
+      queue="$queue$NL$(queue_of "$blob")"
       queue=${queue#"$NL"}
     fi
   done
 
   if ((bad > 0)); then
     fail "$bad model file(s) do not match their SHA-256 name:$badlist" \
-      "ollama rm $MODEL && ollama pull $MODEL"
+      "ollama rm $MODEL && $(pull_cmd)"
+  elif ((missing > 0)); then
+    fail "$missing file(s) the manifest lists are missing, so the download is incomplete:$misslist" \
+      "$(pull_cmd)   (it resumes where it stopped)"
   elif ((ok == 0)); then
-    fail "None of the model's files were found in $MODELS_DIR/blobs" "ollama pull $MODEL"
+    fail "None of the model's files were found in $MODELS_DIR/blobs" "$(pull_cmd)"
   elif [ "$QUICK" = "1" ]; then
     pass "All $ok model files present ($(gib "$bytes") GB); hashing skipped (--quick)"
   else
     pass "All $ok model files re-hashed ($(gib "$bytes") GB): each matches its SHA-256 name"
   fi
-  if ((missing > 0)) && ((bad == 0)); then
-    info "$missing referenced file(s) not stored locally (normal for manifests that list several variants)"
+  if ((absent > 0)) && ((bad == 0)) && ((missing == 0)); then
+    info "$absent other engine variant(s) named by the manifest list are not stored here (normal: a pull downloads only one)"
   fi
 }
 
-check_model() {
-  section "5. Model $MODEL"
-  local entry name size digest fmt family params quant runners manifest reg need_gb reg_bytes
-
-  manifest=$(find_manifest)
-  read_entry
-  entry=$ENTRY
-  if [ -n "$entry" ] || [ -n "$manifest" ]; then MODEL_PRESENT=1; fi
-
-  # Registry manifest: used for the size before a pull, and for provenance after.
-  reg="$TMP/registry-manifest.json"
-  if [ "$OFFLINE" = "1" ]; then
-    reg=""
-  elif ! fetch_manifest "application/vnd.ollama.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" "$reg" &&
-       ! fetch_manifest "application/vnd.docker.distribution.manifest.v2+json" "$reg"; then
-    reg=""
+# compare_registry MANIFEST: the local copy should be the registry's current
+# one. /api/tags names a manifest-list model by the digest of the variant you
+# pulled, which the registry's list names too; a plain manifest is compared by
+# its own SHA-256.
+compare_registry() {
+  local manifest=$1 d1="" d2="" shown r1 matched=0
+  if [ -n "$ENTRY" ]; then d1=$(printf '%s' "$ENTRY" | cut -d'|' -f3); fi
+  if [ -n "$manifest" ]; then d2=$(sha256_of "$manifest"); fi
+  shown=${d1:-$d2}
+  if [ "$OFFLINE" = "1" ]; then info "Registry comparison skipped (--offline)"; return; fi
+  if [ -z "$shown" ]; then
+    warn "Could not read the local model ID, so it was not compared with the registry"; return
   fi
-
-  if [ "$MODEL_PRESENT" = "0" ]; then
-    need_gb=$((MODEL_GB_DEFAULT + DISK_HEADROOM_GB))
-    if [ -n "$reg" ]; then
-      reg_bytes=$(grep -oE '"size"[[:space:]]*:[[:space:]]*[0-9]+' "$reg" | grep -oE '[0-9]+$' | awk '{ s += $1 } END { printf "%.0f", s }')
-      if [ "${reg_bytes:-0}" -gt 1073741824 ] 2>/dev/null; then
-        need_gb=$(( reg_bytes / 1073741824 + 1 + DISK_HEADROOM_GB ))
-      fi
-    fi
-    if [ -n "$FREE_GB" ] && ((FREE_GB < need_gb)); then
-      fail "Not enough free disk to pull it: ${FREE_GB} GB free, about ${need_gb} GB needed" \
-        "free up space, or point OLLAMA_MODELS at a bigger drive"
-      return
-    fi
-    if [ "$DO_PULL" = "1" ]; then
-      if [ -z "$OLLAMA_BIN" ]; then fail "Cannot pull: Ollama is not installed"; return; fi
-      if [ "$SERVER_UP" = "0" ]; then fail "Cannot pull: the Ollama server is not running"; return; fi
-      info "Pulling $MODEL (Ollama checks each file's SHA-256 as it downloads)..."
-      if "$OLLAMA_BIN" pull "$MODEL"; then
-        pass "Pulled $MODEL"
-        check_model_after_pull
-        return
-      fi
-      fail "ollama pull $MODEL failed" "check the error above; Ollama older than $MIN_OLLAMA cannot pull Gemma 4"
-      return
-    fi
-    warn "$MODEL is not pulled yet (about ${need_gb} GB with headroom; ${FREE_GB:-?} GB free)" \
-      "ollama pull $MODEL   (or run this script with --pull)"
-    return
+  if [ -z "$REG" ]; then info "Could not reach the Ollama registry to compare digests"; return; fi
+  r1=$(sha256_of "$REG")
+  if [ "$d1" = "$r1" ] || [ "$d2" = "$r1" ]; then matched=1; fi
+  if [ -n "$d1" ] && grep -q "$d1" "$REG"; then matched=1; fi
+  if [ -n "$d2" ] && grep -q "$d2" "$REG"; then matched=1; fi
+  if [ "$matched" = "1" ]; then
+    pass "Matches the Ollama registry's current $FULL (ID ${shown:0:12})"
+  else
+    warn "Local copy (ID ${shown:0:12}) differs from the registry's current $FULL (the tag may have been updated since you pulled)" \
+      "$(pull_cmd)"
   fi
+  if [ "$NS" = "library" ]; then
+    info "Cross-check by eye: ID ${shown:0:12} is what 'ollama list' shows; compare it with the tag on ollama.com/library/$MNAME/tags"
+  fi
+}
 
-  if [ -n "$entry" ]; then
-    IFS='|' read -r name size digest fmt family params quant _ runners <<< "$entry"
-    LOCAL_DIGEST=$digest
+# report_model MANIFEST [strict]: what is stored and whether it is sound: model
+# details, the engine it runs on (strict, used right after an MLX pull, makes a
+# non-MLX copy a failure instead of a warning), the registry comparison and
+# every file re-hashed.
+report_model() {
+  local manifest=$1 strict=${2:-} name size fmt family params quant runners
+  if [ -n "$ENTRY" ]; then
+    IFS='|' read -r name size _ fmt family params quant _ runners <<< "$ENTRY"
     pass "Pulled: $name, $(gib "${size:-0}") GB, ${params:-?} parameters, ${quant:-?}, format ${fmt:-?}"
     case $MNAME in
       gemma4*)
@@ -609,40 +817,88 @@ check_model() {
         esac ;;
     esac
     case $runners in *,*) info "Variants stored locally: $runners (each takes its own disk space)" ;; esac
-    check_engine
-  else
-    pass "Pulled (manifest found; start the server for size and family details)"
-    LOCAL_DIGEST=$(sha256_of "$manifest")
-  fi
-
-  # Provenance: the local manifest digest should be the registry's current one,
-  # or one of the variants a manifest list names.
-  if [ "$OFFLINE" = "1" ]; then
-    info "Registry comparison skipped (--offline)"
-  elif [ -z "$LOCAL_DIGEST" ]; then
-    warn "Could not read the local model ID, so it was not compared with the registry"
-  elif [ -z "$reg" ]; then
-    info "Could not reach the Ollama registry to compare digests"
-  else
-    local r1 matched=0
-    r1=$(sha256_of "$reg")
-    if [ "$LOCAL_DIGEST" = "$r1" ] || grep -q "$LOCAL_DIGEST" "$reg"; then matched=1; fi
-    if [ "$matched" = "1" ]; then
-      pass "Matches the Ollama registry's current $FULL (ID ${LOCAL_DIGEST:0:12})"
+    probe_engine
+    check_engine "$strict"
+  elif [ -n "$manifest" ]; then
+    if [ "$SERVER_UP" = "1" ]; then
+      warn "A manifest for $FULL is stored under $MODELS_DIR, but the running Ollama server does not list it" \
+        "the server may use another model folder: set OLLAMA_MODELS to the folder the Ollama app uses, then run this again"
     else
-      warn "Local copy (ID ${LOCAL_DIGEST:0:12}) differs from the registry's current $FULL (the tag may have been updated since you pulled)" \
-        "ollama pull $MODEL"
-    fi
-    if [ "$NS" = "library" ]; then
-      info "Cross-check by eye: ID ${LOCAL_DIGEST:0:12} should appear on ollama.com/library/$MNAME/tags"
+      pass "Pulled (manifest found; start the server for size and family details)"
     fi
   fi
-
+  compare_registry "$manifest"
   if [ -n "$manifest" ]; then
     verify_blobs "$manifest"
   else
-    warn "Manifest file not found under $MODELS_DIR (unfamiliar store layout); file hashing skipped"
+    warn "No manifest for $FULL found under $MODELS_DIR (unfamiliar store layout, or the server uses another model folder); file hashing skipped" \
+      "set OLLAMA_MODELS to the folder the Ollama app uses, then run this again"
   fi
+}
+
+# after_pull: look at what the pull stored, holding it to the MLX target.
+after_pull() {
+  local manifest strict=""
+  manifest=$(find_manifest)
+  read_entry
+  if [ -z "$ENTRY" ] && [ -z "$manifest" ]; then
+    fail "The pull finished, but $FULL is not under $MODELS_DIR and the server does not list it" \
+      "the server may use another model folder: set OLLAMA_MODELS to the folder the Ollama app uses, then run this again"
+    return
+  fi
+  MODEL_PRESENT=1
+  if [ -n "$PULL_RUNNER" ]; then strict=strict; fi
+  report_model "$manifest" "$strict"
+}
+
+check_model() {
+  local manifest mlx_missing=0
+  pick_model
+  section "5. Model $MODEL"
+  if [ -n "$PICK_NOTE" ]; then info "$PICK_NOTE"; fi
+
+  manifest=$(find_manifest)
+  read_entry
+  if [ -n "$ENTRY" ] || [ -n "$manifest" ]; then MODEL_PRESENT=1; fi
+  fetch_registry
+  if [ -n "$REG_RUNNERS" ]; then info "The registry lists these engine variants for $FULL: $REG_RUNNERS"; fi
+  if [ "$PULL_RUNNER" = "mlx" ] && [ -n "$REG_RUNNERS" ]; then
+    case ",$REG_RUNNERS," in *,mlx,*) ;; *) mlx_missing=1 ;; esac
+  fi
+
+  if [ "$MODEL_PRESENT" = "0" ]; then
+    if [ "$mlx_missing" = "1" ]; then
+      fail "The registry has no MLX build of $FULL (it lists: $REG_RUNNERS)" \
+        "use a tag that has one (see ollama.com/library/$MNAME/tags${MLX_ALT:+, for example $MLX_ALT}), or pull the GGUF build yourself: ollama pull $MODEL"
+      return
+    fi
+    pull_room || return
+    if [ "$DO_PULL" = "1" ]; then
+      if pull_model; then after_pull; fi
+      return
+    fi
+    if [ "$NO_MLX" = "1" ]; then
+      warn "$MODEL is not pulled yet, and Ollama $OLL_VER cannot run it on MLX" \
+        "update Ollama to $REC_OLLAMA or later, then run this script with --pull"
+    else
+      warn "$MODEL is not pulled yet (about ${NEED_GB} GB with headroom; ${FREE_GB:-?} GB free)" \
+        "$(pull_cmd)   (or run this script with --pull)"
+    fi
+    return
+  fi
+
+  # Pulled. With --pull and an MLX target, a copy that runs on another engine
+  # is replaced by the MLX build.
+  if [ -n "$ENTRY" ] && [ "$DO_PULL" = "1" ] && [ -n "$PULL_RUNNER" ] && [ "$mlx_missing" = "0" ]; then
+    probe_engine
+    if [ -n "$ENGINE" ] && [ "$ENGINE" != "mlx" ]; then
+      info "The stored copy of $MODEL runs on $ENGINE, not MLX: pulling the MLX build now (--pull)"
+      pull_room || return
+      if pull_model; then after_pull; fi
+      return
+    fi
+  fi
+  report_model "$manifest"
 }
 
 # read_entry: the /api/tags row for the model. A manifest-list model has one
@@ -671,58 +927,62 @@ read_entry() {
   fi
 }
 
-# check_engine: which engine the pulled variant runs on. On Apple silicon,
-# Ollama 0.40+ prefers the MLX variant of a manifest-list tag.
-check_engine() {
-  local show avail="" sel=""
-  if [ "$IS_ARM" != "1" ]; then return; fi
-  show=$(curl -fsS --max-time 10 -H 'Content-Type: application/json' \
-    -d "{\"model\":\"$FULL\"}" "$URL/api/show" 2>/dev/null)
-  if [ -n "$show" ]; then
-    avail=$(jx '(d.manifests || []).map(function (m) { return (m.runner || "").toLowerCase(); }).filter(function (r) { return r; }).join(",")' "$show")
-    sel=$(jx '((d.manifests || []).filter(function (m) { return m.selected; })[0] || {}).runner || ""' "$show")
+# probe_engine: the engine the stored copy runs on (ENGINE: mlx, llamacpp,
+# ggml, gguf when only the weight format is known, or empty) and the engines
+# the tag offers (AVAIL). Ollama 0.40+ reports the runner in /api/tags and
+# /api/show; older versions only the weight format, and safetensors runs on
+# MLX alone.
+probe_engine() {
+  local show sel=""
+  ENGINE=$PULLED_RUNNER; AVAIL=""
+  if [ "$IS_ARM" = "1" ] && [ "$SERVER_UP" = "1" ]; then
+    show=$(curl -fsS --max-time 10 -H 'Content-Type: application/json' \
+      -d "{\"model\":\"$FULL\"}" "$URL/api/show" 2>/dev/null)
+    if [ -n "$show" ]; then
+      AVAIL=$(jx '(d.manifests || []).map(function (m) { return (m.runner || "").toLowerCase(); }).filter(function (r) { return r; }).join(",")' "$show")
+      sel=$(jx '((d.manifests || []).filter(function (m) { return m.selected; })[0] || {}).runner || ""' "$show")
+    fi
   fi
-  local eng=${PULLED_RUNNER:-$(printf '%s' "$sel" | tr '[:upper:]' '[:lower:]')}
-  if [ -n "$avail" ]; then info "Engine variants this tag offers: $avail"; fi
-
-  if [ "$eng" = "mlx" ] || { [ -z "$eng" ] && [ "$PULLED_FMT" = "safetensors" ]; }; then
-    pass "You have the MLX variant: Ollama runs it on Apple's MLX engine"
-    return
+  if [ -z "$ENGINE" ]; then ENGINE=$(printf '%s' "$sel" | tr '[:upper:]' '[:lower:]'); fi
+  if [ -z "$ENGINE" ]; then
+    case $PULLED_FMT in
+      safetensors) ENGINE=mlx ;;
+      gguf)        ENGINE=gguf ;;
+    esac
   fi
-  if [ -z "$eng" ] && [ "$PULLED_FMT" != "gguf" ]; then
-    info "Engine not reported by this Ollama version; --test shows it once the model is loaded"
-    return
-  fi
-  case ",$avail," in
-    *,mlx,*)
-      warn "You have the llama.cpp (GGUF) variant, but this tag also has an MLX variant, which is faster on Apple silicon" \
-        "ollama pull $MODEL   (Ollama $REC_OLLAMA+ on Apple silicon fetches the MLX variant; copies pulled before 0.40 are not upgraded automatically)" ;;
-    *)
-      if [ -n "$CLI_VER" ] && ! ver_ge "$CLI_VER" "$REC_OLLAMA"; then
-        warn "You have the llama.cpp (GGUF) variant; Ollama $CLI_VER does not run Gemma 4 on MLX by default" \
-          "update Ollama to $REC_OLLAMA or later, then run: ollama pull $MODEL"
-      elif [ -n "$avail" ]; then
-        warn "This tag offers no MLX variant (only: $avail), so it runs on llama.cpp" \
-          "look for an -mlx tag on ollama.com/library/$MNAME/tags (for example ${MNAME}:26b-mlx)"
-      else
-        warn "You have the llama.cpp (GGUF) variant; this Ollama did not report whether an MLX variant exists" \
-          "ollama pull $MODEL with Ollama $REC_OLLAMA+, then run this script again"
-      fi ;;
-  esac
 }
 
-check_model_after_pull() {
-  local manifest
-  manifest=$(find_manifest)
-  MODEL_PRESENT=1
-  read_entry
-  if [ -n "$ENTRY" ]; then check_engine; fi
-  if [ -n "$manifest" ]; then
-    LOCAL_DIGEST=$(sha256_of "$manifest")
-    verify_blobs "$manifest"
-  else
-    warn "Pulled, but no manifest file found under $MODELS_DIR (unfamiliar store layout); file hashing skipped"
-  fi
+# check_engine [strict]: is the stored copy the MLX build? On Apple silicon,
+# Ollama 0.40+ prefers the MLX variant of a manifest-list tag.
+check_engine() {
+  local strict=${1:-} verdict=warn label
+  if [ "$IS_ARM" != "1" ]; then return; fi
+  if [ "$strict" = "strict" ]; then verdict=fail; fi
+  if [ -n "$AVAIL" ]; then info "Engine variants this tag offers: $AVAIL"; fi
+  case $ENGINE in
+    mlx)
+      pass "You have the MLX build: Ollama runs it on Apple's MLX engine"
+      return ;;
+    "")
+      info "Engine not reported by this Ollama version; --test shows it once the model is loaded"
+      return ;;
+    ggml)         label="ggml (GGUF)" ;;
+    llamacpp|gguf) label="llama.cpp (GGUF)" ;;
+    *)            label=$ENGINE ;;
+  esac
+  case ",$AVAIL," in
+    *,mlx,*)
+      $verdict "You have the $label build, but this tag also has an MLX build, which runs faster on Apple silicon" "$(mlx_fix)" ;;
+    *)
+      if [ -n "$OLL_VER" ] && ! ver_ge "$OLL_VER" "$REC_OLLAMA"; then
+        $verdict "You have the $label build; Ollama $OLL_VER does not pull $MODEL as an MLX build by default" "$(mlx_fix)"
+      elif [ -n "$AVAIL" ]; then
+        $verdict "This tag offers no MLX build (only: $AVAIL), so it runs on $label" \
+          "use a tag that has one (see ollama.com/library/$MNAME/tags${MLX_ALT:+, for example $MLX_ALT})"
+      else
+        $verdict "You have the $label build; this Ollama did not report whether an MLX build exists" "$(mlx_fix)"
+      fi ;;
+  esac
 }
 
 # --------------------------------------------------------------- 6. Test --
@@ -780,7 +1040,7 @@ check_test() {
     "")  ;;
     *)   if [ "$IS_ARM" = "1" ]; then
            warn "Engine: $engine, not MLX" \
-             "update Ollama to $REC_OLLAMA+ and run: ollama pull $MODEL (see section 5)"
+             "$(mlx_fix)"
          else
            info "Engine: $engine"
          fi ;;
@@ -875,8 +1135,10 @@ summary() {
   elif [ "$MODEL_PRESENT" = "1" ]; then
     printf '  Ready. Start chatting with: ollama run %s\n' "$MODEL"
     if [ "$DO_TEST" = "0" ]; then printf '  Add --test to measure speed and GPU use.\n'; fi
+  elif [ "$NO_MLX" = "1" ]; then
+    printf '  Update Ollama first (0.40.0 or later), then run this again with --pull.\n'
   else
-    printf '  Ready to pull: ollama pull %s (or run this with --pull)\n' "$MODEL"
+    printf '  Ready to pull: %s (or run this with --pull)\n' "$(pull_cmd)"
   fi
 }
 

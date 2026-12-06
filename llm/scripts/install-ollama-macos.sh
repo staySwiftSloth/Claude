@@ -282,8 +282,8 @@ fi
 old=""
 if [ -d "$APP" ]; then
   old="$INSTALL_DIR/Ollama.app.previous-$(date +%Y%m%d-%H%M%S)"
-  if ! mv "$APP" "$old" 2>/dev/null; then
-    die "macOS did not let this script move the old $APP aside" \
+  if ! err=$(mv "$APP" "$old" 2>&1); then
+    die "macOS did not let this script move the old $APP aside: ${err:-no reason given}" \
       "System Settings > Privacy & Security > App Management: turn on Terminal, then run this again (or drag Ollama.app to the Trash yourself first)"
   fi
 fi
@@ -291,9 +291,9 @@ restore() {
   rm -rf "$APP"
   if [ -n "$old" ]; then mv "$old" "$APP"; fi
 }
-if ! ditto "$TMP/x/Ollama.app" "$APP"; then
+if ! err=$(ditto "$TMP/x/Ollama.app" "$APP" 2>&1); then
   restore
-  die "Copying the app failed; the previous version was put back"
+  die "Copying the app failed (${err:-no reason given}); the previous version was put back"
 fi
 if ! codesign --verify --deep --strict "$APP" >/dev/null 2>&1; then
   restore

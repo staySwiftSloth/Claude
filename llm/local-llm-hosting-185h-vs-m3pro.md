@@ -71,6 +71,20 @@ The Gemini models in your Google AI Pro plan are cloud-only and cannot be downlo
 
 Memory sizes come from the [Ollama v0.30 write-up](https://dev.to/jovan_chan_9500711396d4e6/ollama-v030-on-apple-silicon-what-the-stable-mlx-release-actually-changed-from-the-preview-25h7). For comparison, a newer Panther Lake laptop measured 16 to 19 tok/s on Gemma 4 26B-A4B ([Framework forum](https://community.frame.work/t/sampling-of-token-speed-stock-ubuntu-26-10-7-3-kernel/85772)); the 185H's older iGPU and slower memory should land well below that. Specialist variants also exist: TranslateGemma (4B/12B/27B), MedGemma 1.5 (4B), EmbeddingGemma 2 (740M, for local search/RAG).
 
+### Where to download Gemma 4 26B-A4B
+
+Google's Gemma docs list Hugging Face and Kaggle for the weights, and Ollama and llama.cpp for running them. All of these have the 26B-A4B:
+
+| Source | What | Use it for |
+| --- | --- | --- |
+| Hugging Face, official | `google/gemma-4-26B-A4B-it` (Apache 2.0), `google/gemma-4-26B-A4B-it-qat-q4_0-gguf` | Full-precision weights; the QAT 4-bit GGUF for llama.cpp |
+| Ollama | `gemma4:26b` (GGUF, or MLX variant on 0.40+), `gemma4:26b-mlx` (18 GB) | The simplest route on the M3 Pro; the only one that uses Ollama's MLX engine |
+| llama.cpp | `ggml-org/gemma-4-26B-A4B-it-GGUF` | Windows laptop with Vulkan, or llama.cpp on the Mac |
+| Gemini API | `gemma-4-26b-a4b-it` | Hosted use, no download |
+| Hugging Face, community MLX | `mlx-community/gemma-4-26b-a4b-it-4bit` (about 15.4 GB), `lmstudio-community/gemma-4-26B-A4B-it-MLX-4bit` | mlx-lm or LM Studio only. Ollama could not pull MLX models from Hugging Face in [issue #20170](https://github.com/ollama/ollama/issues/20170) |
+
+Vertex AI hosting was not confirmed. Weight memory is about 57.7 GB at BF16, 28.8 GB at 8-bit and 14.4 GB at 4-bit. The Mac script (`llm/scripts/verify-ollama-gemma4-macos.sh --pull`) downloads and verifies the Ollama MLX build.
+
 ### What Google AI Pro adds (US$19.99/month)
 
 - **Gemini app:** higher limits on Google's top cloud models, 1M-token context, Deep Research ([9to5Google](https://9to5google.com/2026/04/11/google-ai-pro-ultra-features/), [Google One help](https://support.google.com/googleone/answer/14534406)).
@@ -131,3 +145,7 @@ Too big for either machine: Qwen4-35B-A3B (needs \~37 GB at Q4, released 3 Dec 2
 - [Google AI Pro benefits](https://support.google.com/googleone/answer/14534406), [9to5Google AI Pro features](https://9to5google.com/2026/04/11/google-ai-pro-ultra-features/), [Gemini CLI quotas](https://geminicli.com/docs/resources/quota-and-pricing), [Gemini CLI README (move to Antigravity CLI)](https://github.com/google-gemini/gemini-cli)
 - [IPEX-LLM repo (archived)](https://github.com/intel/ipex-llm), [Intel Shared GPU Memory Override](https://www.intel.com/content/www/us/en/support/articles/000101789/graphics.html)
 - [Local LLM models, December 2026](https://vdf.ai/resources/local-llm/)
+- [Gemma on ai.google.dev](https://ai.google.dev/gemma), [Gemma with Ollama](https://ai.google.dev/gemma/docs/integrations/ollama), [Gemma with llama.cpp](https://ai.google.dev/gemma/docs/integrations/llama-cpp), [Gemini API Gemma models](https://ai.google.dev/gemma/docs/core/gemma_on_gemini_api)
+- Hugging Face: [google/gemma-4-26B-A4B-it](https://huggingface.co/google/gemma-4-26B-A4B-it), [google/gemma-4-26B-A4B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf), [ggml-org/gemma-4-26B-A4B-it-GGUF](https://huggingface.co/ggml-org/gemma-4-26B-A4B-it-GGUF), [mlx-community/gemma-4-26b-a4b-it-4bit](https://huggingface.co/mlx-community/gemma-4-26b-a4b-it-4bit), [lmstudio-community/gemma-4-26B-A4B-it-MLX-4bit](https://huggingface.co/lmstudio-community/gemma-4-26B-A4B-it-MLX-4bit)
+- [Kaggle: Gemma 4](https://www.kaggle.com/models/google/gemma-4)
+- Ollama tags: [gemma4](https://ollama.com/library/gemma4/tags), [gemma4:26b-mlx](https://ollama.com/library/gemma4:26b-mlx); [Ollama issue #20170: MLX pull from Hugging Face fails](https://github.com/ollama/ollama/issues/20170)

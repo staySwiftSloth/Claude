@@ -12,9 +12,15 @@
 #               its sha256sum.txt; the SHA-256 must match
 #   3. Verify   intact code signature, Apple Developer ID, bundle identifier,
 #               Gatekeeper notarization, Team ID (must match a pinned one)
-#   4. Install  quits Ollama, replaces the app (the old one is kept until the
-#               new one is in place), opens it and waits for the server
+#   4. Install  quits Ollama, moves the old app aside (never deletes files
+#               inside it, which macOS can block), copies the new one in,
+#               moves the old one to the Trash, opens Ollama and waits for
+#               the server
 #   5. Pin      saves the Team ID to ~/.config/ollama-gemma4/team-id
+#
+# The Team ID is pinned from the first run: KNOWN_TEAM_ID is the one in the
+# signature of the official v0.40.21 release (Developer ID Application: Infra
+# Technologies, Inc). A saved ID, OLLAMA_EXPECTED_TEAM_ID or --team-id wins.
 #
 # If the installed Ollama already meets MIN_OLLAMA it is left alone (use
 # --force to reinstall); its signature is still checked and its Team ID saved.
@@ -24,7 +30,8 @@
 #   --version X.Y.Z   release to install (default: REC_OLLAMA)
 #   --force           install even if the installed Ollama meets the minimum
 #   --team-id ID      Apple Team ID the download must be signed with
-#                     (default: the saved one, or OLLAMA_EXPECTED_TEAM_ID)
+#                     (default: --team-id, OLLAMA_EXPECTED_TEAM_ID, the saved
+#                     one, then KNOWN_TEAM_ID)
 #   --dir PATH        folder to install Ollama.app into (default: /Applications)
 #   -h, --help        show this help
 #
@@ -45,11 +52,17 @@ APP_ID="com.electron.ollama"
 INSTALL_DIR="/Applications"
 VERSION=""
 FORCE=0
+# Ollama's Apple Team ID, read from the code signature of the official
+# Ollama-darwin.zip v0.40.21 (SHA-256 b5e12ce9...509077): app, CLI and MLX
+# library are all signed "Developer ID Application: Infra Technologies, Inc
+# (3MU9H2V9Y9)".
+KNOWN_TEAM_ID="3MU9H2V9Y9"
 TEAM_ID_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ollama-gemma4/team-id"
-EXPECTED_TEAM_ID="${OLLAMA_EXPECTED_TEAM_ID:-}"
+EXPECTED_TEAM_ID="${OLLAMA_EXPECTED_TEAM_ID:-}"; TEAM_ID_SRC="OLLAMA_EXPECTED_TEAM_ID"
 if [ -z "$EXPECTED_TEAM_ID" ] && [ -f "$TEAM_ID_FILE" ]; then
-  EXPECTED_TEAM_ID=$(tr -cd 'A-Z0-9' < "$TEAM_ID_FILE")
+  EXPECTED_TEAM_ID=$(tr -cd 'A-Z0-9' < "$TEAM_ID_FILE"); TEAM_ID_SRC="saved in $TEAM_ID_FILE"
 fi
+if [ -z "$EXPECTED_TEAM_ID" ]; then EXPECTED_TEAM_ID=$KNOWN_TEAM_ID; TEAM_ID_SRC="Ollama's known Team ID"; fi
 
 # Overridable for mirrors and testing.
 GH_DL="${OLLAMA_GITHUB_DOWNLOAD:-https://github.com/ollama/ollama/releases/download}"
@@ -91,6 +104,11 @@ ver_ge() {
   return 0
 }
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
+# app_version APP: CFBundleShortVersionString from Info.plist. Reads a file and
+# runs nothing from the app, so it is safe before the app is verified.
+app_version() {
+  defaults read "$1/Contents/Info" CFBundleShortVersionString 2>/dev/null | ver_of
+}
 server_url() {
   local h=$RAW_HOST
   h=${h#http://}; h=${h%%/*}
@@ -119,8 +137,8 @@ verify_app() {
     die "Gatekeeper did not confirm Apple notarization: $(printf '%s' "$out" | tr '\n' ' ')"
   fi
   if [ -n "$EXPECTED_TEAM_ID" ] && [ "$team" != "$EXPECTED_TEAM_ID" ]; then
-    die "Team ID $team does not match the pinned $EXPECTED_TEAM_ID" \
-      "do not install it; download again from github.com/ollama/ollama/releases"
+    die "Team ID $team does not match $EXPECTED_TEAM_ID ($TEAM_ID_SRC)" \
+      "do not install it. If Ollama announced a new signer, check that first, then pass --team-id $team"
   fi
   TEAM=$team
 }
@@ -148,7 +166,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --version) need_value "$1" "${2:-}"; VERSION=${2#v}; shift ;;
     --force)   FORCE=1 ;;
-    --team-id) need_value "$1" "${2:-}"; EXPECTED_TEAM_ID=$2; shift ;;
+    --team-id) need_value "$1" "${2:-}"; EXPECTED_TEAM_ID=$2; TEAM_ID_SRC="--team-id"; shift ;;
     --dir)     need_value "$1" "${2:-}"; INSTALL_DIR=${2%/}; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -183,7 +201,7 @@ if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = "1" ]; then
 fi
 [ "$(uname -m)" = "arm64" ] || die "Not an Apple silicon Mac ($(uname -m))"
 pass "Apple silicon: $(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
-for t in curl shasum codesign spctl ditto; do have "$t" || die "Missing built-in tool: $t"; done
+for t in curl shasum codesign spctl ditto defaults; do have "$t" || die "Missing built-in tool: $t"; done
 if ! { [ -d "$INSTALL_DIR" ] && [ -w "$INSTALL_DIR" ]; }; then
   die "Cannot write to $INSTALL_DIR" "run as an administrator account, or pass --dir"
 fi
@@ -193,9 +211,7 @@ free_gb=$(df -Pk "$INSTALL_DIR" | awk 'NR == 2 { printf "%d", $4 / 1048576 }')
 # Only the app in INSTALL_DIR counts: an ollama on PATH (Homebrew, a copied
 # binary) cannot be verified as Ollama's notarized build, so it never skips the install.
 installed=""
-if [ -x "$APP/Contents/Resources/ollama" ]; then
-  installed=$("$APP/Contents/Resources/ollama" --version 2>&1 | ver_of)
-fi
+if [ -d "$APP" ]; then installed=$(app_version "$APP"); fi
 if [ -n "$installed" ]; then
   info "Installed now: Ollama $installed ($APP)"
 else
@@ -204,7 +220,7 @@ else
     info "An ollama on PATH ($(command -v ollama)) is not the app; it is left alone. Quit it if it runs a server"
   fi
 fi
-if [ -n "$EXPECTED_TEAM_ID" ]; then info "Pinned Team ID: $EXPECTED_TEAM_ID"; fi
+info "Expected Team ID: $EXPECTED_TEAM_ID ($TEAM_ID_SRC)"
 
 if [ -n "$installed" ] && ver_ge "$installed" "$MIN_OLLAMA" && [ "$FORCE" = "0" ]; then
   pass "Ollama $installed meets the minimum $MIN_OLLAMA: not reinstalling (use --force to install $VERSION)"
@@ -242,39 +258,55 @@ mkdir -p "$TMP/x"
 if ! { ditto -x -k "$zip" "$TMP/x" 2>/dev/null && [ -d "$TMP/x/Ollama.app" ]; }; then
   die "Could not find Ollama.app inside the zip"
 fi
-newver=$("$TMP/x/Ollama.app/Contents/Resources/ollama" --version 2>&1 | ver_of)
 verify_app "$TMP/x/Ollama.app"; team=$TEAM
-pass "Signature intact, Developer ID signed, notarized by Apple, Team ID $team"
-if [ -n "$EXPECTED_TEAM_ID" ]; then pass "Team ID matches the pinned $EXPECTED_TEAM_ID"; fi
-case $newver in "$VERSION"|"") ;; *) die "The app reports version $newver, not $VERSION" ;; esac
+pass "Signature intact, Developer ID signed, notarized by Apple, Team ID $team ($TEAM_ID_SRC)"
+newver=$(app_version "$TMP/x/Ollama.app")
+[ "$newver" = "$VERSION" ] || die "The app's Info.plist says version ${newver:-unknown}, not $VERSION"
+pass "App version $newver"
 
 # ------------------------------------------------------------ 4. Install --
 
 section "4. Install to $APP"
-if pgrep -xq Ollama 2>/dev/null; then
+if pgrep -x Ollama >/dev/null 2>&1; then
   info "Quitting the running Ollama app"
   osascript -e 'quit app "Ollama"' >/dev/null 2>&1
-  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -xq Ollama 2>/dev/null || break; sleep 1; done
-  pgrep -xq Ollama 2>/dev/null && die "Ollama is still running" "quit it from the menu bar icon, then run this again"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Ollama >/dev/null 2>&1 || break; sleep 1; done
+  if pgrep -x Ollama >/dev/null 2>&1; then
+    die "Ollama is still running" "quit it from the menu bar icon (Quit Ollama), then run this again"
+  fi
 fi
+# Replace the app without deleting the old one first. Changing files inside an
+# app bundle is what macOS blocks for other programs (the Apple forum threads
+# 779326 and 761436); whether moving the whole bundle is allowed is NOT confirmed
+# by those threads, so the move is checked and the script stops with a fix if it fails.
 old=""
 if [ -d "$APP" ]; then
-  old="$INSTALL_DIR/Ollama.app.previous"
-  rm -rf "$old"
-  mv "$APP" "$old" || die "Could not move the old app aside"
+  old="$INSTALL_DIR/Ollama.app.previous-$(date +%Y%m%d-%H%M%S)"
+  if ! mv "$APP" "$old" 2>/dev/null; then
+    die "macOS did not let this script move the old $APP aside" \
+      "System Settings > Privacy & Security > App Management: turn on Terminal, then run this again (or drag Ollama.app to the Trash yourself first)"
+  fi
 fi
-if ! ditto "$TMP/x/Ollama.app" "$APP"; then
+restore() {
   rm -rf "$APP"
   if [ -n "$old" ]; then mv "$old" "$APP"; fi
+}
+if ! ditto "$TMP/x/Ollama.app" "$APP"; then
+  restore
   die "Copying the app failed; the previous version was put back"
 fi
 if ! codesign --verify --deep --strict "$APP" >/dev/null 2>&1; then
-  rm -rf "$APP"
-  if [ -n "$old" ]; then mv "$old" "$APP"; fi
+  restore
   die "The installed copy failed its signature check; the previous version was put back"
 fi
-if [ -n "$old" ]; then rm -rf "$old"; fi
 pass "Installed Ollama $VERSION to $APP"
+if [ -n "$old" ]; then
+  if [ -d "$HOME/.Trash" ] && mv "$old" "$HOME/.Trash/Ollama $installed $(date +%H.%M.%S).app" 2>/dev/null; then
+    info "The previous version ($installed) is in the Trash"
+  else
+    info "The previous version ($installed) is at $old: drag it to the Trash"
+  fi
+fi
 
 open -a "$APP" 2>/dev/null || info "Open Ollama yourself: open -a Ollama"
 url=$(server_url); srv=""
@@ -286,7 +318,7 @@ done
 if [ "$srv" = "$VERSION" ]; then
   pass "Server answering at $url with version $srv"
 elif [ -n "$srv" ]; then
-  info "Server at $url still reports $srv: quit any old 'ollama serve' and reopen the app"
+  info "Server at $url still reports $srv: an older server is still running. Quit it (pkill -x ollama), then: open -a Ollama"
 else
   info "Server not answering yet at $url; it starts when the app finishes opening"
 fi

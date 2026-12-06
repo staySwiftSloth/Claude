@@ -91,12 +91,16 @@ QUICK=0
 OFFLINE=0
 VERIFY_FILE=""
 RELEASE=""
-# Team ID pinned by install-ollama-macos.sh (OLLAMA_EXPECTED_TEAM_ID or --team-id win).
+# Ollama's Apple Team ID (read from the signature of the official v0.40.21
+# release; the same value install-ollama-macos.sh uses). Order: --team-id,
+# OLLAMA_EXPECTED_TEAM_ID, the ID install-ollama-macos.sh saved, then this one.
+KNOWN_TEAM_ID="3MU9H2V9Y9"
 TEAM_ID_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ollama-gemma4/team-id"
-EXPECTED_TEAM_ID="${OLLAMA_EXPECTED_TEAM_ID:-}"
+EXPECTED_TEAM_ID="${OLLAMA_EXPECTED_TEAM_ID:-}"; TEAM_ID_SRC="OLLAMA_EXPECTED_TEAM_ID"
 if [ -z "$EXPECTED_TEAM_ID" ] && [ -f "$TEAM_ID_FILE" ]; then
-  EXPECTED_TEAM_ID=$(tr -cd 'A-Z0-9' < "$TEAM_ID_FILE")
+  EXPECTED_TEAM_ID=$(tr -cd 'A-Z0-9' < "$TEAM_ID_FILE"); TEAM_ID_SRC="saved by install-ollama-macos.sh"
 fi
+if [ -z "$EXPECTED_TEAM_ID" ]; then EXPECTED_TEAM_ID=$KNOWN_TEAM_ID; TEAM_ID_SRC="Ollama's known Team ID"; fi
 
 MIN_MACOS_MAJOR=27
 MIN_OLLAMA="0.40.0"           # required: gemma4:26b has an MLX variant and pull takes --runner
@@ -229,7 +233,7 @@ while [ $# -gt 0 ]; do
     --offline)     OFFLINE=1 ;;
     --verify-file) need_value "$1" "${2:-}"; VERIFY_FILE=$2; shift ;;
     --release)     need_value "$1" "${2:-}"; RELEASE=$2; shift ;;
-    --team-id)     need_value "$1" "${2:-}"; EXPECTED_TEAM_ID=$2; shift ;;
+    --team-id)     need_value "$1" "${2:-}"; EXPECTED_TEAM_ID=$2; TEAM_ID_SRC="--team-id"; shift ;;
     -h|--help)     usage; exit 0 ;;
     *) printf 'Unknown option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
@@ -274,15 +278,11 @@ ollama_url() {
 check_team() {  # check_team TEAM_ID LABEL
   if [ -z "$1" ] || [ "$1" = "not set" ]; then
     fail "$2 has no Apple Team ID (not Developer ID signed)"
-  elif [ -n "$EXPECTED_TEAM_ID" ]; then
-    if [ "$1" = "$EXPECTED_TEAM_ID" ]; then
-      pass "$2 Team ID $1 matches the one you pinned"
-    else
-      fail "$2 Team ID $1 does not match the pinned $EXPECTED_TEAM_ID" \
-        "do not run it; reinstall from ollama.com or github.com/ollama/ollama/releases"
-    fi
+  elif [ "$1" = "$EXPECTED_TEAM_ID" ]; then
+    pass "$2 Team ID $1 matches the expected one ($TEAM_ID_SRC)"
   else
-    info "$2 Team ID is $1. Pin it: llm/scripts/install-ollama-macos.sh saves it to $TEAM_ID_FILE (or pass --team-id $1)"
+    fail "$2 Team ID $1 does not match $EXPECTED_TEAM_ID ($TEAM_ID_SRC)" \
+      "do not run it; reinstall from ollama.com or github.com/ollama/ollama/releases. If Ollama announced a new signer, check that first, then pass --team-id $1"
   fi
 }
 

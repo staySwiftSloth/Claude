@@ -101,7 +101,8 @@ Too big for either machine: Qwen4-35B-A3B (needs \~37 GB at Q4, released 3 Dec 2
 
 ### MacBook M3 Pro (main host)
 
-1. Install [Ollama](https://ollama.com) (v0.30 or later, so the MLX engine is on) and [LM Studio](https://lmstudio.ai).
+1. Install [Ollama](https://ollama.com) (v0.30 or later, so the MLX engine is on) and [LM Studio](https://lmstudio.ai). Before installing, you can check the download with [`scripts/verify-ollama-gemma4-macos.sh`](scripts/verify-ollama-gemma4-macos.sh) `--verify-file ~/Downloads/Ollama.dmg`, which compares it with the release checksums and confirms Apple's signature and notarization.
+   Afterwards, run the same script with `--pull --test` to check the install, pull Gemma 4 26B-A4B, re-hash its files and measure speed (details in [scripts/README.md](scripts/README.md)).
 2. Pull a first model: `ollama run gemma4:26b`, then `ollama pull qwen3.6:35b-a3b` and `ollama pull gpt-oss:20b`. Check exact tags on the Ollama library page.
 3. Optional: let the GPU use more memory, for example `sudo sysctl iogpu.wired_limit_mb=30720` (resets on reboot; leave \~6 GB for macOS).
 4. Point a chat UI (Open WebUI or Jan) or IDE plugin (Continue, Cline) at `http://localhost:11434`. To reach it from the Windows laptop, set `OLLAMA_HOST=0.0.0.0` and use the Mac's LAN address.

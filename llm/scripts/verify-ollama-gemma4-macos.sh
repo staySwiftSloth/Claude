@@ -609,6 +609,8 @@ check_model() {
   # or one of the variants a manifest list names.
   if [ "$OFFLINE" = "1" ]; then
     info "Registry comparison skipped (--offline)"
+  elif [ -z "$LOCAL_DIGEST" ]; then
+    warn "Could not read the local model ID, so it was not compared with the registry"
   elif [ -z "$reg" ]; then
     info "Could not reach the Ollama registry to compare digests"
   else

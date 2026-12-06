@@ -9,7 +9,7 @@ Host on the **MacBook M3 Pro (36 GB)**. It has more usable fast memory (about 27
 - **Mac stack:** Ollama (MLX engine, v0.30+) as the always-on server, LM Studio for browsing and testing models, `mlx-lm` when you want raw speed or fine-tuning.
 - **Windows stack:** LM Studio or Ollama on the Vulkan backend for general use; Intel AI Playground or OpenVINO GenAI if you want the NPU.
 - **Best Google model to run locally:** Gemma 4 26B-A4B (MoE) on the Mac; Gemma 4 E4B or 12B on the Windows laptop.
-- **Google AI Pro** gives you cloud Gemini (app, Antigravity, Code Assist, Gemini CLI quota) but no extra local models. Use it for the heavy jobs the laptops can't do, and keep private or offline work on the local Gemma.
+- **Google AI Pro** gives you cloud Gemini (Gemini app, Antigravity IDE and Antigravity CLI, AI Studio, NotebookLM) but no extra local models. See [google-ai-pro-tools-by-machine.md](google-ai-pro-tools-by-machine.md) for the cloud side. Use it for the heavy jobs the laptops can't do, and keep private or offline work on the local Gemma.
 
 ## Hardware at a glance
 
@@ -18,7 +18,7 @@ Token generation speed is mostly set by memory bandwidth divided by the model's 
 |  | MacBook Pro M3 Pro 36 GB | Windows, Core Ultra 9 185H, 32 GB |
 | --- | --- | --- |
 | Memory bandwidth | \~150 GB/s ([source](https://llmconfigurator.com/en/gpu/apple-m3-pro)) | \~90 GB/s (DDR5-5600) or \~102 GB/s (LPDDR5X-6400), the two options Dell ships |
-| Memory the GPU can use | \~27 GB by default (75%), can be raised with `sudo sysctl iogpu.wired_limit_mb` | \~16 GB by default (half of RAM is shared GPU memory on Windows) |
+| Memory the GPU can use | \~27 GB by default (75%), can be raised with `sudo sysctl iogpu.wired_limit_mb` | \~16 GB by default (half of RAM is shared GPU memory on Windows). Intel's Shared GPU Memory Override, which raises this, officially needs Core Ultra Series 2 or later ([Intel](https://www.intel.com/content/www/us/en/support/articles/000101789/graphics.html)), so expect the 185H to stay at \~16 GB |
 | Accelerators | 18-core GPU (Metal/MLX), Neural Engine (not used by mainstream LLM tools) | Arc iGPU, 8 Xe cores (Vulkan/SYCL/OpenVINO), NPU \~11 TOPS (OpenVINO only) |
 | Largest comfortable model (Q4) | \~30B dense or \~35B MoE (about 18 to 22 GB) | \~14B dense or \~26B MoE on the iGPU (up to about 16 GB) |
 | 8B model, Q4, generation | \~20 to 30 tok/s (estimate) | \~8 tok/s on Vulkan ([llama.cpp Vulkan benchmark](https://github.com/ggml-org/llama.cpp/discussions/10879), Core Ultra 100 series, 7B Q4\_0) |
@@ -41,7 +41,7 @@ Recommended: install Ollama and LM Studio, point any chat UI or IDE plugin at Ol
 
 ## Tools for the Windows Core Ultra 185H laptop
 
-Use the Vulkan backend (in Ollama or LM Studio) for the Arc iGPU; it works on Windows with the standard Intel driver and needs no extra setup ([Ollama GPU docs](https://docs.ollama.com/gpu)). The older IPEX-LLM route is fading: Intel archived its official Ollama image and the community moved to a fork in April 2026 ([setup guide](https://growlf.github.io/journal/Knowledge-Base/LLM/Ollama-Setup-Guide)).
+Use the Vulkan backend (in Ollama or LM Studio) for the Arc iGPU; it works on Windows with the standard Intel driver and needs no extra setup ([Ollama GPU docs](https://docs.ollama.com/gpu)). Avoid the older IPEX-LLM route: Intel has archived the IPEX-LLM project itself, says it will no longer fix or support it, and flags it as having known security issues ([IPEX-LLM repo](https://github.com/intel/ipex-llm)). The community fork of its Ollama build is covered in this [setup guide](https://growlf.github.io/journal/Knowledge-Base/LLM/Ollama-Setup-Guide).
 
 | Tool | Runs on | Pros | Cons |
 | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ The Gemini models in your Google AI Pro plan are cloud-only and cannot be downlo
 | --- | --- | --- | --- | --- | --- |
 | Gemma 4 26B-A4B | MoE, \~3.8B active | \~15 GB | 256K | Best pick. \~25 to 35 tok/s (estimate) | Just fits the 16 GB iGPU limit; \~8 to 12 tok/s (estimate) |
 | Gemma 4 31B | Dense | \~18 GB | 256K | Fits; \~7 to 9 tok/s, more with MTP speculative decoding | Too big for the iGPU; CPU spill makes it \~2 to 3 tok/s. Skip |
-| Gemma 4 12B Unified | Dense (June 2026) | \~7 GB | not stated | \~15 to 20 tok/s (estimate) | Good fit; \~8 to 10 tok/s (estimate) |
+| Gemma 4 12B Unified | Dense (June 2026) | \~7 GB | 256K ([model card](https://ai.google.dev/gemma/docs/core/model_card_4)) | \~15 to 20 tok/s (estimate) | Good fit; \~8 to 10 tok/s (estimate) |
 | Gemma 4 E4B | Edge, image + audio input | \~5 GB | 128K | Fast, 40+ tok/s | Best everyday pick; also an Intel AI Playground preset |
 | Gemma 4 E2B | Edge | \~1 to 2 GB | 128K | Very fast | Fast; small enough to try on the NPU via OpenVINO |
 
@@ -74,7 +74,7 @@ Memory sizes come from the [Ollama v0.30 write-up](https://dev.to/jovan_chan_950
 ### What Google AI Pro adds (US$19.99/month)
 
 - **Gemini app:** higher limits on Google's top cloud models, 1M-token context, Deep Research ([9to5Google](https://9to5google.com/2026/04/11/google-ai-pro-ultra-features/), [Google One help](https://support.google.com/googleone/answer/14534406)).
-- **Coding:** Google Antigravity (agentic IDE, higher limits), Gemini Code Assist in VS Code/JetBrains, and Gemini CLI at 1,500 requests/day ([quota page](https://geminicli.com/docs/resources/quota-and-pricing)). Google is moving some CLI users to Antigravity CLI; check which one your account uses.
+- **Coding:** Google Antigravity (agentic IDE, desktop app and the `agy` Antigravity CLI), with quota that refreshes every 5 hours up to a weekly cap. **Gemini CLI no longer serves AI Pro accounts:** free individual and Google AI Pro/Ultra access moved to Antigravity CLI on 18 June 2026, and Gemini CLI is now for enterprise Gemini Code Assist licences ([Gemini CLI README](https://github.com/google-gemini/gemini-cli)). Its [quota page](https://geminicli.com/docs/resources/quota-and-pricing) still shows 1,500 requests/day for AI Pro, but that table predates the move. Whether Gemini Code Assist in VS Code/JetBrains still covers AI Pro individuals is unconfirmed.
 - **Developer extras:** US$10/month Google Cloud credit and Google AI Studio access through Developer Program Premium, plus Colab compute units.
 
 ### How to combine them
@@ -111,7 +111,7 @@ Too big for either machine: Qwen4-35B-A3B (needs \~37 GB at Q4, released 3 Dec 2
 1. Update the Intel Arc graphics driver from Intel's site.
 2. Install LM Studio (choose the Vulkan runtime) or Ollama; load Gemma 4 E4B, Gemma 4 12B or gpt-oss-20b.
 3. Optional: install Intel AI Playground to try OpenVINO and the NPU with small Qwen or Gemma models.
-4. Use Antigravity or Gemini Code Assist (Google AI Pro) here for anything heavier, or call the Mac's Ollama server over the network.
+4. Use Antigravity (IDE or `agy` CLI, Google AI Pro) here for anything heavier, or call the Mac's Ollama server over the network.
 
 ## Sources
 
@@ -126,5 +126,6 @@ Too big for either machine: Qwen4-35B-A3B (needs \~37 GB at Q4, released 3 Dec 2
 - [Framework forum: Intel iGPU token speeds](https://community.frame.work/t/sampling-of-token-speed-stock-ubuntu-26-10-7-3-kernel/85772)
 - [M3 Pro LLM estimates](https://llmconfigurator.com/en/gpu/apple-m3-pro)
 - [Gemma 4 announcement](https://blog.google/innovation-and-ai/technology/developers-tools/gemma-4/?hl=pt) and [Gemma releases](https://ai.google.dev/gemma/docs/releases?hl=en)
-- [Google AI Pro benefits](https://support.google.com/googleone/answer/14534406), [9to5Google AI Pro features](https://9to5google.com/2026/04/11/google-ai-pro-ultra-features/), [Gemini CLI quotas](https://geminicli.com/docs/resources/quota-and-pricing)
+- [Google AI Pro benefits](https://support.google.com/googleone/answer/14534406), [9to5Google AI Pro features](https://9to5google.com/2026/04/11/google-ai-pro-ultra-features/), [Gemini CLI quotas](https://geminicli.com/docs/resources/quota-and-pricing), [Gemini CLI README (move to Antigravity CLI)](https://github.com/google-gemini/gemini-cli)
+- [IPEX-LLM repo (archived)](https://github.com/intel/ipex-llm), [Intel Shared GPU Memory Override](https://www.intel.com/content/www/us/en/support/articles/000101789/graphics.html)
 - [Local LLM models, December 2026](https://vdf.ai/resources/local-llm/)

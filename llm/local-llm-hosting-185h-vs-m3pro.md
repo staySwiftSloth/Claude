@@ -6,7 +6,7 @@ Dec 6, 2026 · @James
 
 Host on the **MacBook M3 Pro (36 GB)**. It has more usable fast memory (about 27 GB for the GPU versus about 16 GB on the Windows iGPU by default), higher memory bandwidth (about 150 GB/s), and the best-supported local stack in 2026: Ollama and LM Studio both run on Apple's MLX engine there. The Windows laptop is a good second box for small models (up to roughly 8B, or MoE models up to about 16 GB) and for trying Intel's NPU, but it is the slower, fussier option.
 
-- **Mac stack:** Ollama (MLX engine, v0.30+) as the always-on server, LM Studio for browsing and testing models, `mlx-lm` when you want raw speed or fine-tuning.
+- **Mac stack:** Ollama (MLX engine; v0.40+ for Gemma 4 on MLX by default) as the always-on server, LM Studio for browsing and testing models, `mlx-lm` when you want raw speed or fine-tuning.
 - **Windows stack:** LM Studio or Ollama on the Vulkan backend for general use; Intel AI Playground or OpenVINO GenAI if you want the NPU.
 - **Best Google model to run locally:** Gemma 4 26B-A4B (MoE) on the Mac; Gemma 4 E4B or 12B on the Windows laptop.
 - **Google AI Pro** gives you cloud Gemini (Gemini app, Antigravity IDE and Antigravity CLI, AI Studio, NotebookLM) but no extra local models. See [google-ai-pro-tools-by-machine.md](google-ai-pro-tools-by-machine.md) for the cloud side. Use it for the heavy jobs the laptops can't do, and keep private or offline work on the local Gemma.
@@ -27,7 +27,7 @@ The Windows machine is a Dell Inspiron with the Core Ultra 9 185H, most likely t
 
 ## Tools for the MacBook M3 Pro
 
-Ollama is the default pick: since v0.30 (May 2026) it uses Apple's MLX engine on Macs with 32 GB or more, which roughly doubled speed on some models ([Ollama blog](https://ollama.com/blog/mlx), [v0.30 write-up](https://dev.to/jovan_chan_9500711396d4e6/ollama-v030-on-apple-silicon-what-the-stable-mlx-release-actually-changed-from-the-preview-25h7)). Your 36 GB qualifies.
+Ollama is the default pick. It added Apple's MLX engine as a preview in spring 2026 and made it stable in v0.30 ([Ollama blog](https://ollama.com/blog/mlx), [v0.30 write-up](https://dev.to/jovan_chan_9500711396d4e6/ollama-v030-on-apple-silicon-what-the-stable-mlx-release-actually-changed-from-the-preview-25h7)). **Gemma 4 runs on MLX by default only from v0.40.0**, which made every MLX-supported architecture, gemma4 included, run on MLX automatically on Apple silicon ([v0.40.0 release](https://github.com/ollama/ollama/releases/tag/v0.40.0)). A copy of `gemma4:26b` pulled before 0.40 stays on llama.cpp until you pull it again ([v0.40.3 release](https://github.com/ollama/ollama/releases/tag/v0.40.3) paused the automatic upgrade). Ollama's code sets no minimum memory for MLX, and 36 GB is plenty.
 
 | Tool | Best for | Pros | Cons |
 | --- | --- | --- | --- |
@@ -101,7 +101,7 @@ Too big for either machine: Qwen4-35B-A3B (needs \~37 GB at Q4, released 3 Dec 2
 
 ### MacBook M3 Pro (main host)
 
-1. Install [Ollama](https://ollama.com) (v0.30 or later, so the MLX engine is on) and [LM Studio](https://lmstudio.ai). Before installing, you can check the download with [`scripts/verify-ollama-gemma4-macos.sh`](scripts/verify-ollama-gemma4-macos.sh) `--verify-file ~/Downloads/Ollama.dmg`, which compares it with the release checksums and confirms Apple's signature and notarization.
+1. Install [Ollama](https://ollama.com) (v0.40 or later, so Gemma 4 runs on MLX by default; if you pulled `gemma4:26b` on an older version, pull it again) and [LM Studio](https://lmstudio.ai). Before installing, you can check the download with [`scripts/verify-ollama-gemma4-macos.sh`](scripts/verify-ollama-gemma4-macos.sh) `--verify-file ~/Downloads/Ollama.dmg`, which compares it with the release checksums and confirms Apple's signature and notarization.
    Afterwards, run the same script with `--pull --test` to check the install, pull Gemma 4 26B-A4B, re-hash its files and measure speed (details in [scripts/README.md](scripts/README.md)).
 2. Pull a first model: `ollama run gemma4:26b`, then `ollama pull qwen3.6:35b-a3b` and `ollama pull gpt-oss:20b`. Check exact tags on the Ollama library page.
 3. Optional: let the GPU use more memory, for example `sudo sysctl iogpu.wired_limit_mb=30720` (resets on reboot; leave \~6 GB for macOS).
@@ -117,6 +117,7 @@ Too big for either machine: Qwen4-35B-A3B (needs \~37 GB at Q4, released 3 Dec 2
 ## Sources
 
 - [Ollama: MLX on Apple Silicon](https://ollama.com/blog/mlx)
+- [Ollama v0.40.0 release: MLX by default on Apple silicon](https://github.com/ollama/ollama/releases/tag/v0.40.0), [v0.40.3 release: background upgrade paused](https://github.com/ollama/ollama/releases/tag/v0.40.3)
 - [Ollama v0.30 stable MLX write-up](https://dev.to/jovan_chan_9500711396d4e6/ollama-v030-on-apple-silicon-what-the-stable-mlx-release-actually-changed-from-the-preview-25h7)
 - [Ollama GPU docs (Vulkan)](https://docs.ollama.com/gpu)
 - [Local AI runtimes, May 2026 update](https://codersera.com/blog/local-ai-runtimes-may-2026-update/)

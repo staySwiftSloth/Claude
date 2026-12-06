@@ -33,6 +33,8 @@
 #                     (default: --team-id, OLLAMA_EXPECTED_TEAM_ID, the saved
 #                     one, then KNOWN_TEAM_ID)
 #   --dir PATH        folder to install Ollama.app into (default: /Applications)
+#   --debug           print every command as it runs (to stderr), to see
+#                     exactly where and why something failed
 #   -h, --help        show this help
 #
 # Exit status: 0 installed or already fine, 1 a check failed, 2 bad usage.
@@ -166,6 +168,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --version) need_value "$1" "${2:-}"; VERSION=${2#v}; shift ;;
     --force)   FORCE=1 ;;
+    --debug)   DEBUG=1 ;;
     --team-id) need_value "$1" "${2:-}"; EXPECTED_TEAM_ID=$2; TEAM_ID_SRC="--team-id"; shift ;;
     --dir)     need_value "$1" "${2:-}"; INSTALL_DIR=${2%/}; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -173,6 +176,10 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ "${DEBUG:-0}" = "1" ]; then
+  PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
+  set -x
+fi
 VERSION=${VERSION:-$REC_OLLAMA}
 if ! [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf 'Invalid version: %s\n' "$VERSION" >&2; exit 2; fi
 if ! [[ $EXPECTED_TEAM_ID =~ ^[A-Z0-9]*$ ]]; then printf 'Invalid Team ID: %s\n' "$EXPECTED_TEAM_ID" >&2; exit 2; fi

@@ -115,7 +115,7 @@ Too big for either machine: Qwen4-35B-A3B (needs \~37 GB at Q4, released 3 Dec 2
 
 ### MacBook M3 Pro (main host)
 
-1. Install [Ollama](https://ollama.com) (v0.40 or later, so Gemma 4 runs on MLX by default; if you pulled `gemma4:26b` on an older version, pull it again) and [LM Studio](https://lmstudio.ai). Before installing, you can check the download with [`scripts/verify-ollama-gemma4-macos.sh`](scripts/verify-ollama-gemma4-macos.sh) `--verify-file ~/Downloads/Ollama.dmg`, which compares it with the release checksums and confirms Apple's signature and notarization.
+1. Install [Ollama](https://ollama.com) (v0.40 or later, so Gemma 4 runs on MLX by default; if you pulled `gemma4:26b` on an older version, pull it again) and [LM Studio](https://lmstudio.ai). [`scripts/install-ollama-macos.sh`](scripts/install-ollama-macos.sh) installs Ollama 0.40.21 when Ollama is missing or older than 0.40.0. It first checks the download against the release checksums and confirms Apple's signature and notarization, then saves Ollama's Team ID for later checks. It expects macOS 27 or later.
    Afterwards, run the same script with `--pull --test` to check the install, pull Gemma 4 26B-A4B, re-hash its files and measure speed (details in [scripts/README.md](scripts/README.md)).
 2. Pull a first model: `ollama run gemma4:26b`, then `ollama pull qwen3.6:35b-a3b` and `ollama pull gpt-oss:20b`. Check exact tags on the Ollama library page.
 3. Optional: let the GPU use more memory, for example `sudo sysctl iogpu.wired_limit_mb=30720` (resets on reboot; leave \~6 GB for macOS).

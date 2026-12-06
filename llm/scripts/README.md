@@ -1,5 +1,42 @@
 # Scripts
 
+Two scripts for running Gemma 4 26B-A4B (`gemma4:26b`) on Ollama's MLX engine on an Apple silicon Mac:
+
+1. `install-ollama-macos.sh` installs a verified Ollama and saves its Team ID.
+2. `verify-ollama-gemma4-macos.sh` checks the Mac, Ollama and the model, and downloads the MLX build.
+
+Both share these settings (top of each script):
+
+| Setting | Value | Meaning |
+| --- | --- | --- |
+| `MIN_MACOS_MAJOR` | 27 | macOS 27 or later |
+| `MIN_OLLAMA` | 0.40.0 | required: `gemma4:26b` has an MLX variant and `ollama pull` takes `--runner mlx` |
+| `MLX_GEMMA4_OLLAMA` / `MLX_GEMMA4_MODEL` | 0.40.0 / `gemma4:26b` | the tag pulled with `--runner mlx` |
+| `REC_OLLAMA` | 0.40.21 | installed by the installer when the installed Ollama is below the minimum |
+| `MIN_RAM_GB` / `REC_RAM_GB` | 24 / 32 | verify script only |
+| `MODEL_GB_DEFAULT` / `DISK_HEADROOM_GB` | 19 / 5 | verify script only: free disk needed before a pull |
+| `TEAM_ID_FILE` | `~/.config/ollama-gemma4/team-id` | Ollama's Apple Team ID, saved by the installer and read by the verify script (`OLLAMA_EXPECTED_TEAM_ID` or `--team-id` override it) |
+
+## `install-ollama-macos.sh`
+
+```bash
+chmod +x llm/scripts/install-ollama-macos.sh
+llm/scripts/install-ollama-macos.sh            # install 0.40.21 if Ollama.app is missing or older than 0.40.0
+llm/scripts/install-ollama-macos.sh --force    # install 0.40.21 even if a newer-than-minimum Ollama is there
+```
+
+Options: `--version X.Y.Z` (must be 0.40.0 or later), `--force`, `--team-id ID` (pin before installing), `--dir PATH` (default `/Applications`).
+
+What it does:
+1. Checks macOS 27+, Apple silicon (not under Rosetta), built-in tools, that the install folder is writable, and free disk. It reads the version of `Ollama.app` in the install folder. An `ollama` elsewhere on PATH (Homebrew, a copied binary) is reported but never counts as installed, because it cannot be checked as Ollama's notarized app.
+2. If `Ollama.app` is already 0.40.0 or later (and no `--force`), it does not reinstall. It verifies the installed app and saves its Team ID.
+3. Otherwise it downloads `Ollama-darwin.zip` and `sha256sum.txt` from the GitHub release and compares the SHA-256.
+4. It unpacks the zip and checks the app: intact code signature, Developer ID, bundle identifier `com.electron.ollama`, Gatekeeper notarization, a Team ID matching any pinned one, and a version matching the one asked for.
+5. It quits a running Ollama, keeps the old app as `Ollama.app.previous`, and copies the new one in. If the copied app fails its signature check, it puts the old one back.
+6. It opens Ollama, waits up to 30 s for the server, and writes the Team ID to `~/.config/ollama-gemma4/team-id` (mode 600).
+
+Any failure before step 5 stops with "Nothing was installed." Exit status: `0` done, `1` failure, `2` bad usage.
+
 ## `verify-ollama-gemma4-macos.sh`
 
 Checks that a Mac is ready to run Gemma 4 26B-A4B (`gemma4:26b`) in Ollama, and verifies where Ollama and the model came from. It only reads by default: `--pull` downloads the model and `--test` loads it. It runs on the bash 3.2 that ships with macOS and needs no extra tools.
@@ -7,37 +44,39 @@ Checks that a Mac is ready to run Gemma 4 26B-A4B (`gemma4:26b`) in Ollama, and 
 ```bash
 chmod +x llm/scripts/verify-ollama-gemma4-macos.sh
 
-# 1. Before installing: check a downloaded release file
+# Optional: check a release file you downloaded yourself
 llm/scripts/verify-ollama-gemma4-macos.sh --verify-file ~/Downloads/Ollama.dmg
 
-# 2. After installing: check everything, download the MLX build of gemma4:26b if
-#    it is missing (or if you only have the GGUF copy), then run a speed test
+# After install-ollama-macos.sh: check everything, download the MLX build of
+# gemma4:26b if it is missing (or if you only have the GGUF copy), then run a speed test.
+# The Team ID the installer saved is checked automatically.
 llm/scripts/verify-ollama-gemma4-macos.sh --pull --test
 
-# Later runs: pin the Team ID it printed the first time, and skip re-hashing
-llm/scripts/verify-ollama-gemma4-macos.sh --team-id <ID> --quick
+# Later runs: skip re-hashing the model files
+llm/scripts/verify-ollama-gemma4-macos.sh --quick
 ```
 
 | Section | What it checks | How |
 | --- | --- | --- |
-| 1. System | macOS 14+, Apple silicon (not Rosetta), RAM, GPU memory limit, free disk, Low Power Mode | `sw_vers`, `sysctl`, `df`, `pmset` |
+| 1. System | macOS 27+, Apple silicon (not Rosetta), RAM, GPU memory limit, free disk, Low Power Mode | `sw_vers`, `sysctl`, `df`, `pmset` |
 | 2. Tools | Built-in commands, the `ollama` CLI, that macOS JavaScript works | `command -v`, `osascript` |
-| 3. Ollama | Install origin (app, Homebrew or unknown), intact code signature, Apple Developer ID, bundle identifier, hardened runtime, Team ID (pinned or shown), Gatekeeper notarization, stapled ticket, version ≥ 0.20.0 (Gemma 4), ≥ 0.21.0 (Gemma 4 on MLX) and ≥ 0.40.0 (`gemma4:26b` on MLX by default), the MLX engine library (`libmlxc.dylib`), latest release | `codesign`, `spctl`, `stapler`, GitHub API |
+| 3. Ollama | Install origin (app, Homebrew or unknown), intact code signature, Apple Developer ID, bundle identifier, hardened runtime, Team ID (pinned or shown), Gatekeeper notarization, stapled ticket, version ≥ 0.40.0 required (fails below, pointing to the installer), 0.40.21 recommended, the MLX engine library (`libmlxc.dylib`), latest release | `codesign`, `spctl`, `stapler`, GitHub API |
 | 4. Server | Running, same version as the CLI, `OLLAMA_HOST` not open to the network | `/api/version` |
-| 5. Model | **Which tag gives the MLX build with your Ollama**, pulled (with `--pull`: downloaded MLX-only), family is gemma4, **which engine variant you have (MLX or llama.cpp) and whether the tag offers MLX**, local copy matches the Ollama registry, every model file re-hashed against its SHA-256 file name (a missing file fails), disk space before a pull | `/api/tags` (`runner`), `/api/show` (`manifests`), registry manifest, `ollama pull --runner mlx`, `shasum -a 256` |
+| 5. Model | **The MLX build of `gemma4:26b`**, pulled (with `--pull`: downloaded MLX-only), family is gemma4, **which engine variant you have (MLX or llama.cpp) and whether the tag offers MLX**, local copy matches the Ollama registry, every model file re-hashed against its SHA-256 file name (a missing file fails), disk space before a pull | `/api/tags` (`runner`), `/api/show` (`manifests`), registry manifest, `ollama pull --runner mlx`, `shasum -a 256` |
 | 6. Test (`--test`) | Generates 64 tokens, reports tokens/s, share of the model on the GPU, and which engine served it (`runner` from `/api/ps`, falling back to the server log) | `/api/generate`, `/api/ps`, `server.log` |
 
 Exit status: `0` no failures (warnings allowed), `1` at least one failure, `2` bad usage. Every WARN and FAIL line comes with a `fix:` line.
 
 **Running Gemma 4 on MLX (your M3 Pro)**
 - From **Ollama 0.40.0**, models whose architecture the MLX runtime supports run on MLX automatically on Apple silicon, and the release notes list gemma4 ([v0.40.0 release](https://github.com/ollama/ollama/releases/tag/v0.40.0)). An MLX-capable tag is a *manifest list* with one variant per engine. On Apple silicon Ollama prefers `mlx`, then `llamacpp`, then `ggml`, and `ollama pull` downloads only the chosen variant.
-- **Which tag the script picks** (when you do not pass `--model`), by the lower of the CLI and server versions:
+- **What the script pulls** (when you do not pass `--model`), judged by the lower of the CLI and server versions:
 
-  | Ollama | Tag | Pull command | Why |
-  | --- | --- | --- | --- |
-  | 0.40.0 and later | `gemma4:26b` | `ollama pull --runner mlx gemma4:26b` | the list has an MLX variant; `--runner mlx` makes the pull fail instead of fetching the GGUF one |
-  | 0.21.0 to 0.39.x | `gemma4:26b-mlx` | `ollama pull gemma4:26b-mlx` | MLX runs safetensors models only, and `gemma4:26b` is GGUF here |
-  | 0.20.x | none | none | Gemma 4 runs, but only as GGUF; update first |
+  | Ollama | Tag | Pull command |
+  | --- | --- | --- |
+  | 0.40.0 and later | `gemma4:26b` | `ollama pull --runner mlx gemma4:26b` (`--runner mlx` makes the pull fail instead of fetching the GGUF variant) |
+  | older | none | run `install-ollama-macos.sh` first (installs 0.40.21) |
+
+  Before 0.40, MLX needed a separate `gemma4:26b-mlx` tag (0.21.0 to 0.39.x). This setup no longer supports that, because it requires 0.40.0.
 
 - **If you pulled `gemma4:26b` before updating to 0.40, you still have the llama.cpp copy.** 0.40.2 upgraded old models in the background, but 0.40.3 paused that ([v0.40.2](https://github.com/ollama/ollama/releases/tag/v0.40.2), [v0.40.3](https://github.com/ollama/ollama/releases/tag/v0.40.3)). The script flags this, and `--pull` replaces it with the MLX build.
 - Check by hand: `ollama ps` shows a **RUNNER** column, and `ollama show gemma4:26b` lists the runner and available runners. Ollama has no minimum memory for MLX in its code, so 36 GB is fine.
@@ -49,8 +88,7 @@ Easiest: `llm/scripts/verify-ollama-gemma4-macos.sh --pull`. It chooses the tag 
 1. Make sure Ollama is running (`open -a Ollama`) and check the version: `ollama --version`.
 2. Download:
    - 0.40.0 and later: `ollama pull --runner mlx gemma4:26b` (the flag is hidden from `--help`). Or call the API: `curl http://127.0.0.1:11434/api/pull -d '{"model":"gemma4:26b","runner":"mlx"}'`.
-   - 0.21.0 to 0.39.x: `ollama pull gemma4:26b-mlx`.
-   - Older: update Ollama first (menu bar icon, or ollama.com/download).
+   - Older: run `llm/scripts/install-ollama-macos.sh` first.
 3. Confirm the engine: `ollama show gemma4:26b` should list runner `mlx`. After a first prompt, `ollama ps` should show `mlx` under RUNNER.
 4. Validate the files. Ollama already hashes each file as it downloads and deletes any that do not match. To re-check what is on disk, every file in `~/.ollama/models/blobs` is named after its SHA-256:
    ```bash
@@ -66,21 +104,21 @@ Script, `llm/scripts/verify-ollama-gemma4-macos.sh` (line numbers as committed; 
 
 | What | Lines | Function |
 | --- | --- | --- |
-| Version thresholds (0.20.0, 0.21.0, 0.40.0) | 97-99 | settings |
-| Tag and `--runner` choice by Ollama version | 597-610 | `pick_model` |
-| Fix commands per version | 613-630 | `pull_cmd`, `mlx_fix` |
-| Version-based messages in section 3 | 472-489 | `check_install` |
-| MLX engine library (`libmlxc.dylib`) present, Metal 4 needs macOS 26 | 510-531 | `check_mlx_runtime` |
-| CLI/server version used for the decision | 553-554 | `check_server` |
-| Registry lists an MLX variant | 583-592, 862-868 | `fetch_registry`, `check_model` |
-| MLX-only download and error mapping | 656-701 | `pull_model` |
-| Replace a GGUF copy with the MLX build | 891-899 | `check_model` |
-| Which engine the stored copy uses | 907-953 | `read_entry`, `probe_engine` |
-| MLX pass, or warn/fail with the fix | 957-986 | `check_engine` |
-| Pulled copy is held to MLX (fail, not warn) | 840-852 | `after_pull` |
-| Copy matches the registry | 778-801 | `compare_registry` |
-| Every file re-hashed, missing or bad file fails | 706-772 | `queue_of`, `verify_blobs` |
-| Engine that actually served the prompt (`--test`) | 1038-1055 | `check_test` |
+| Settings: macOS, Ollama minimum/recommended, MLX tag, RAM, disk, Team ID file | 95-109 | settings |
+| Tag and `--runner` choice by Ollama version | 599-610 | `pick_model` |
+| Fix commands per version | 613-628 | `pull_cmd`, `mlx_fix` |
+| Version-based messages in section 3 | 478-492 | `check_install` |
+| MLX engine library (`libmlxc.dylib`) present, Metal 4 needs macOS 26 | 513-534 | `check_mlx_runtime` |
+| CLI/server version used for the decision | 556-557 | `check_server` |
+| Registry lists an MLX variant | 586-595, 862-865 | `fetch_registry`, `check_model` |
+| MLX-only download and error mapping | 654-699 | `pull_model` |
+| Replace a GGUF copy with the MLX build | 888-899 | `check_model` |
+| Which engine the stored copy uses | 905-951 | `read_entry`, `probe_engine` |
+| MLX pass, or warn/fail with the fix | 955-984 | `check_engine` |
+| Pulled copy is held to MLX (fail, not warn) | 838-850 | `after_pull` |
+| Copy matches the registry | 776-799 | `compare_registry` |
+| Every file re-hashed, missing or bad file fails | 704-770 | `queue_of`, `verify_blobs` |
+| Engine that actually served the prompt (`--test`) | 1026-1055 | `check_test` |
 
 Ollama source that these rely on, at [v0.40.21](https://github.com/ollama/ollama/tree/v0.40.21) (the version thresholds were checked at each release tag):
 
@@ -97,13 +135,13 @@ Ollama source that these rely on, at [v0.40.21](https://github.com/ollama/ollama
 | Where the MLX library is searched for; Metal 4 needs macOS 26 | [`mlx/dynamic.go:98`](https://github.com/ollama/ollama/blob/v0.40.21/mlx/dynamic.go#L98), [`:383`](https://github.com/ollama/ollama/blob/v0.40.21/mlx/dynamic.go#L383) |
 | gemma4 registered for the MLX runner | [`mlxrunner/model/architectures/architectures.go:11`](https://github.com/ollama/ollama/blob/v0.40.21/mlxrunner/model/architectures/architectures.go#L11) |
 
-Older releases: Gemma 4 arrived in v0.20.0 (`model/models/gemma4`), Gemma 4 on MLX in v0.21.0 (`x/models/gemma4`, safetensors only), and manifest lists, `--runner` and MLX by default in v0.40.0.
+History: Gemma 4 arrived in v0.20.0 (`model/models/gemma4`), Gemma 4 on MLX in v0.21.0 (`x/models/gemma4`, safetensors only), and manifest lists, `--runner` and MLX by default in v0.40.0, which is why 0.40.0 is the minimum here.
 
 **What "verified" means here**
-- **Ollama app:** Apple's notarization and the Developer ID signature are the independent checks. Ollama's Team ID is not published in its public build files, so the script shows the ID on the first run and you pin it with `--team-id` from then on. Any later change to the signer then fails.
+- **Ollama app:** Apple's notarization and the Developer ID signature are the independent checks. Ollama's Team ID is not published in its public build files, so `install-ollama-macos.sh` saves the ID of the app it verified to `~/.config/ollama-gemma4/team-id`, and the verify script reads it on every run (or pin it yourself with `--team-id`). Any later change to the signer then fails.
 - **Downloads:** `--verify-file` compares a `.dmg`, `.zip` or `.tgz` with the `sha256sum.txt` attached to the GitHub release, then checks Apple's signature and notarization. The checksum and the file both come from GitHub, which is why the Apple check matters.
 - **Model:** Ollama stores each model file under its own SHA-256 hash, so re-hashing proves no file changed since the pull. Comparing the manifest with `registry.ollama.ai` confirms it is the published `gemma4:26b`. A mismatch usually means the tag was updated, and the script tells you to pull again.
 
-**Testing:** linted with ShellCheck and run on Linux against stand-ins for the macOS commands (`sw_vers`, `sysctl`, `codesign`, `spctl`, `osascript`), a stand-in `ollama` that records its arguments and "downloads" a prepared model store, and a fake Ollama/registry/GitHub server. The model stores are real content-addressed files (a manifest list, its MLX child manifest, a config and tensor files), including a weight file that starts with `{` and names a digest, to prove it is not read as a manifest. Everything ran under **bash 3.2.57 built from Apple's open-source bash** (the shell macOS runs as `/bin/bash`), and the pull scenarios were repeated under bash 5. Scenarios: MLX copy healthy; not pulled; `--pull` on 0.40.3 (arguments `pull --runner mlx gemma4:26b`) and from an old GGUF copy; the three pull errors (no compatible manifest, MLX runtime missing, digest mismatch); a missing and a corrupted weight file; registry with no MLX build; 0.33.0 choosing `gemma4:26b-mlx`; 0.20.5 refusing to pull; no MLX library, and a Metal 4-only library on macOS 15 and 26; a pull that stores nothing; the earlier cases (corrupted GGUF, bad or unsigned downloads, wrong Team ID, Ollama missing, `--offline`, bad options). Only the shell matched a Mac in those runs: `sed`, `stat`, `date` and the macOS tools were still Linux versions or stand-ins, and no real download happened. It has not been run on a real Mac yet, so treat the first run on the M3 Pro as the real test.
+**Testing:** linted with ShellCheck and run on Linux against stand-ins for the macOS commands (`sw_vers`, `sysctl`, `codesign`, `spctl`, `osascript`), a stand-in `ollama` that records its arguments and "downloads" a prepared model store, and a fake Ollama/registry/GitHub server. The model stores are real content-addressed files (a manifest list, its MLX child manifest, a config and tensor files), including a weight file that starts with `{` and names a digest, to prove it is not read as a manifest. Everything ran under **bash 3.2.57 built from Apple's open-source bash** (the shell macOS runs as `/bin/bash`), and the pull scenarios were repeated under bash 5. Scenarios (all on a stand-in macOS 27.1, plus one on 26.2 that fails): MLX copy healthy; Team ID read from the saved file, matching and not matching; a 0.30.1 CLI failing the 0.40.0 minimum and pointing to the installer; 0.40.3 passing with the 0.40.21 recommendation; `--pull` on 0.40.3 (arguments `pull --runner mlx gemma4:26b`) and from an old GGUF copy; the three pull errors (no compatible manifest, MLX runtime missing, digest mismatch); a missing and a corrupted weight file; registry with no MLX build; no MLX library, and a Metal 4-only library on macOS 15 and 26; a pull that stores nothing; the earlier cases (corrupted GGUF, bad or unsigned downloads, wrong Team ID, Ollama missing, `--offline`, bad options). Only the shell matched a Mac in those runs: `sed`, `stat`, `date` and the macOS tools were still Linux versions or stand-ins, and no real download happened. The installer was tested the same way, with a fake GitHub release (a zip and `sha256sum.txt`): 0.33.0 upgraded to 0.40.21 with the Team ID saved (mode 600); 0.40.21 already there, not reinstalled but verified and pinned; nothing installed with only a PATH `ollama`; `--force`; macOS 15.5 refused; Rosetta refused; a pinned Team ID that does not match (old app left in place); a tampered zip (SHA mismatch); an unnotarized and a broken-signature app; `--version 0.39.0` refused. The read-only install folder case could not be tested because the sandbox runs as root. Neither script has been run on a real Mac yet, so treat the first runs on the M3 Pro as the real test.
 
-**Assumptions to recheck as Ollama changes:** every threshold was read from Ollama's source at the release tag (0.20.0 Gemma 4, 0.21.0 Gemma 4 on MLX, 0.40.0 manifest lists, `--runner` and MLX by default). That `gemma4:26b` carries an MLX variant comes from the v0.40.0 release notes and the ollama.com tag pages (`gemma4:26b-mlx` is listed at 18 GB); this sandbox could not reach the Ollama registry, so the script checks it live on your Mac and says so if the registry lists no MLX variant. The `--runner` flag is hidden, so it could be renamed. The signing identifiers (`com.electron.ollama`, `ai.ollama.ollama`) and the model store layout (`manifests/` and `manifests-v2/`) come from Ollama's source code.
+**Assumptions to recheck as Ollama changes:** the 0.40.0 minimum was read from Ollama's source at the release tag (manifest lists, `--runner` and MLX by default). macOS 27 is this setup's own requirement; Ollama's MLX engine itself needs macOS 26 for Metal 4 libraries. That `gemma4:26b` carries an MLX variant comes from the v0.40.0 release notes and the ollama.com tag pages (`gemma4:26b-mlx` is listed at 18 GB); this sandbox could not reach the Ollama registry, so the script checks it live on your Mac and says so if the registry lists no MLX variant. The `--runner` flag is hidden, so it could be renamed. The signing identifiers (`com.electron.ollama`, `ai.ollama.ollama`) and the model store layout (`manifests/` and `manifests-v2/`) come from Ollama's source code.

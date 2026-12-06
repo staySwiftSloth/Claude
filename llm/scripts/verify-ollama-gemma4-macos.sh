@@ -20,20 +20,17 @@
 #   6. Test     (only with --test) loads the model, measures tokens/second,
 #               how much of it runs on the GPU and which engine served it
 #
-# The build it picks on Apple silicon when you do not pass --model:
-#   Ollama 0.40.0 and later  gemma4:26b, pulled with --runner mlx: the pull
-#                            fails rather than fall back to the GGUF build
-#   Ollama 0.21.0 to 0.39.x  gemma4:26b-mlx: on these versions only
-#                            safetensors tags run on MLX, and gemma4:26b is GGUF
-#   Ollama 0.20.x            none: no MLX for Gemma 4, so update Ollama first
+# The build it uses on Apple silicon: MLX_GEMMA4_MODEL (gemma4:26b), pulled
+# with --runner mlx so the pull fails rather than fall back to the GGUF build.
+# That needs Ollama MIN_OLLAMA (0.40.0) or later; below it the script fails and
+# points to install-ollama-macos.sh, which installs REC_OLLAMA (0.40.21).
 #
 # By default the script only reads: it changes nothing. --pull downloads the
 # model and --test loads it into memory. Written for the bash 3.2 that ships
 # with macOS; it needs nothing that macOS does not already include.
 #
 # Usage: verify-ollama-gemma4-macos.sh [options]
-#   --model NAME        model to check (default: the MLX build of gemma4:26b
-#                       for the installed Ollama, as listed above)
+#   --model NAME        model to check (default: gemma4:26b, MLX build)
 #   --pull              pull the model if it is missing, or if a GGUF copy
 #                       is stored where the MLX build was picked
 #   --test              run a short prompt and report speed and GPU use
@@ -44,7 +41,8 @@
 #   --release vX.Y.Z    release to check --verify-file against
 #                       (default: the installed version, else the latest)
 #   --team-id ID        Apple Team ID you expect Ollama to be signed with
-#                       (or set OLLAMA_EXPECTED_TEAM_ID)
+#                       (or set OLLAMA_EXPECTED_TEAM_ID; install-ollama-macos.sh
+#                       saves it to ~/.config/ollama-gemma4/team-id, read here)
 #   --offline           skip the checks that need the internet
 #   -h, --help          show this help
 #
@@ -58,7 +56,9 @@
 #   Model store layout ... manifest/paths.go
 #   Gemma 4 .............. v0.20.0 adds model/models/gemma4 (GGUF)
 #   Gemma 4 on MLX ....... v0.21.0 adds x/models/gemma4 for the MLX runner,
-#                          which runs safetensors models only (IsMLX)
+#                          which runs safetensors models only (IsMLX); this
+#                          setup requires 0.40.0, where gemma4:26b has an MLX
+#                          variant, and recommends 0.40.21
 #   MLX by default ....... v0.40.0: a tag can be a manifest list with one
 #                          variant per engine; Apple silicon prefers mlx,
 #                          then llamacpp, then ggml, and a pull fetches only
@@ -91,12 +91,18 @@ QUICK=0
 OFFLINE=0
 VERIFY_FILE=""
 RELEASE=""
+# Team ID pinned by install-ollama-macos.sh (OLLAMA_EXPECTED_TEAM_ID or --team-id win).
+TEAM_ID_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ollama-gemma4/team-id"
 EXPECTED_TEAM_ID="${OLLAMA_EXPECTED_TEAM_ID:-}"
+if [ -z "$EXPECTED_TEAM_ID" ] && [ -f "$TEAM_ID_FILE" ]; then
+  EXPECTED_TEAM_ID=$(tr -cd 'A-Z0-9' < "$TEAM_ID_FILE")
+fi
 
-MIN_MACOS_MAJOR=14
-MIN_OLLAMA="0.20.0"         # Gemma 4
-MLX_GEMMA4_OLLAMA="0.21.0"  # Gemma 4 on the MLX engine, from safetensors tags (gemma4:26b-mlx)
-REC_OLLAMA="0.40.0"         # gemma4:26b has an MLX build, picked by default on Apple silicon
+MIN_MACOS_MAJOR=27
+MIN_OLLAMA="0.40.0"           # required: gemma4:26b has an MLX variant and pull takes --runner
+MLX_GEMMA4_OLLAMA="0.40.0"    # Gemma 4 on MLX for this setup (same as the minimum)
+MLX_GEMMA4_MODEL="gemma4:26b" # the tag pulled with --runner mlx
+REC_OLLAMA="0.40.21"          # recommended; what install-ollama-macos.sh installs
 MIN_RAM_GB=24
 REC_RAM_GB=32
 MODEL_GB_DEFAULT=19
@@ -276,7 +282,7 @@ check_team() {  # check_team TEAM_ID LABEL
         "do not run it; reinstall from ollama.com or github.com/ollama/ollama/releases"
     fi
   else
-    info "$2 Team ID is $1. Pin it on later runs with --team-id $1"
+    info "$2 Team ID is $1. Pin it: llm/scripts/install-ollama-macos.sh saves it to $TEAM_ID_FILE (or pass --team-id $1)"
   fi
 }
 
@@ -340,9 +346,9 @@ check_system() {
   os_ver=$(sw_vers -productVersion 2>/dev/null)
   os_major=${os_ver%%.*}
   if [ -n "$os_major" ] && [ "$os_major" -ge "$MIN_MACOS_MAJOR" ] 2>/dev/null; then
-    pass "macOS $os_ver (Ollama needs 14 Sonoma or later)"
+    pass "macOS $os_ver (this setup expects macOS $MIN_MACOS_MAJOR or later)"
   else
-    fail "macOS ${os_ver:-unknown} is too old for current Ollama" "update to macOS 14 Sonoma or later"
+    fail "macOS ${os_ver:-unknown} is older than the macOS $MIN_MACOS_MAJOR this setup expects" "update macOS in System Settings > General > Software Update"
   fi
 
   arch=$(uname -m)
@@ -473,16 +479,13 @@ check_install() {
   if [ -z "$CLI_VER" ]; then
     warn "Could not read the Ollama version"
   elif ver_ge "$CLI_VER" "$REC_OLLAMA"; then
-    pass "Ollama $CLI_VER: gemma4:26b has an MLX build, the default on Apple silicon (from $REC_OLLAMA)"
-  elif ver_ge "$CLI_VER" "$MLX_GEMMA4_OLLAMA"; then
-    warn "Ollama $CLI_VER runs Gemma 4 on MLX only from the gemma4:26b-mlx tag (experimental before $REC_OLLAMA); gemma4:26b is the GGUF build here" \
-      "update Ollama from its menu bar icon (or download the latest release); until then this script uses gemma4:26b-mlx"
+    pass "Ollama $CLI_VER (recommended $REC_OLLAMA or later): $MLX_GEMMA4_MODEL runs on MLX"
   elif ver_ge "$CLI_VER" "$MIN_OLLAMA"; then
-    warn "Ollama $CLI_VER runs Gemma 4 only as a GGUF build (MLX support for Gemma 4 starts at $MLX_GEMMA4_OLLAMA, the default from $REC_OLLAMA)" \
-      "update Ollama from its menu bar icon, or download the latest release"
+    pass "Ollama $CLI_VER meets the minimum $MIN_OLLAMA: $MLX_GEMMA4_MODEL runs on MLX"
+    info "The recommended version is $REC_OLLAMA: llm/scripts/install-ollama-macos.sh installs it"
   else
-    fail "Ollama $CLI_VER is too old for Gemma 4 (needs $MIN_OLLAMA or later)" \
-      "update Ollama from its menu bar icon, or download the latest release"
+    fail "Ollama $CLI_VER is older than the required $MIN_OLLAMA (Gemma 4 on MLX with --runner)" \
+      "llm/scripts/install-ollama-macos.sh   (installs Ollama $REC_OLLAMA after verifying it)"
   fi
   if [ "$IS_ARM" = "1" ] && [ -n "$CLI_VER" ] && ver_ge "$CLI_VER" "$MLX_GEMMA4_OLLAMA"; then
     check_mlx_runtime "$cli_real"
@@ -591,21 +594,18 @@ fetch_registry() {
     tr '[:upper:]' '[:lower:]' | sort -u | tr '\n' ',' | sed 's/,$//')
 }
 
-# pick_model: which tag gives the MLX build with the installed Ollama (see the
-# header). Sets PULL_RUNNER (mlx when the pull must fetch only the MLX build),
-# NO_MLX and PICK_NOTE, and switches MODEL when no --model was given.
+# pick_model: with Ollama MLX_GEMMA4_OLLAMA+ on Apple silicon, pull the MLX
+# build only (PULL_RUNNER=mlx); older Ollama sets NO_MLX so --pull refuses.
 pick_model() {
   PULL_RUNNER=""; PICK_NOTE=""; NO_MLX=0
   if [ "$IS_ARM" != "1" ] || [ -z "$OLL_VER" ]; then return; fi
-  if ver_ge "$OLL_VER" "$REC_OLLAMA"; then
+  if ver_ge "$OLL_VER" "$MLX_GEMMA4_OLLAMA"; then
+    if [ "$MODEL_AUTO" = "1" ]; then set_model "$MLX_GEMMA4_MODEL"; fi
     PULL_RUNNER=mlx
     PICK_NOTE="Ollama $OLL_VER: $MODEL is pulled with --runner mlx, so only the MLX build is downloaded, never the GGUF one"
-  elif [ "$MODEL_AUTO" = "1" ] && ver_ge "$OLL_VER" "$MLX_GEMMA4_OLLAMA"; then
-    set_model "gemma4:26b-mlx"
-    PICK_NOTE="Ollama $OLL_VER is older than $REC_OLLAMA, where gemma4:26b is still the GGUF build: using the MLX tag $MODEL instead"
   elif [ "$MODEL_AUTO" = "1" ]; then
     NO_MLX=1
-    PICK_NOTE="Ollama $OLL_VER is older than $MLX_GEMMA4_OLLAMA and has no MLX engine for Gemma 4: only the GGUF build can run until you update"
+    PICK_NOTE="Ollama $OLL_VER is older than $MLX_GEMMA4_OLLAMA, so it cannot pull the MLX build of $MLX_GEMMA4_MODEL"
   fi
 }
 
@@ -620,12 +620,10 @@ pull_cmd() {
 
 # mlx_fix: the command that gets the MLX build of $MODEL with this Ollama.
 mlx_fix() {
-  if [ -z "$OLL_VER" ] || ver_ge "$OLL_VER" "$REC_OLLAMA"; then
+  if [ -z "$OLL_VER" ] || ver_ge "$OLL_VER" "$MLX_GEMMA4_OLLAMA"; then
     printf 'ollama pull --runner mlx %s' "$MODEL"
-  elif [ -n "$MLX_ALT" ] && ver_ge "$OLL_VER" "$MLX_GEMMA4_OLLAMA"; then
-    printf 'ollama pull %s   (or update Ollama to %s+ and run: ollama pull --runner mlx %s)' "$MLX_ALT" "$REC_OLLAMA" "$MODEL"
   else
-    printf 'update Ollama to %s or later, then run: ollama pull --runner mlx %s' "$REC_OLLAMA" "$MODEL"
+    printf 'llm/scripts/install-ollama-macos.sh (Ollama %s), then: ollama pull --runner mlx %s' "$REC_OLLAMA" "$MODEL"
   fi
 }
 
@@ -661,8 +659,8 @@ pull_model() {
     return 1
   fi
   if [ "$NO_MLX" = "1" ]; then
-    fail "Not pulling: Ollama $OLL_VER cannot run Gemma 4 on MLX (that needs $MLX_GEMMA4_OLLAMA or later, and $REC_OLLAMA or later for gemma4:26b)" \
-      "update Ollama from its menu bar icon or ollama.com/download, then run this again with --pull"
+    fail "Not pulling: Ollama $OLL_VER cannot pull the MLX build (needs $MLX_GEMMA4_OLLAMA or later)" \
+      "llm/scripts/install-ollama-macos.sh (installs $REC_OLLAMA), then run this again with --pull"
     return 1
   fi
   args=(pull)
@@ -687,7 +685,7 @@ pull_model() {
     fail "A downloaded file did not match its SHA-256 (digest mismatch); Ollama deleted it" \
       "run this again; if it repeats, check your network, VPN or proxy for something that alters downloads"
   elif grep -qi 'unknown flag' "$log"; then
-    fail "This ollama command has no --runner option (it arrived with Ollama $REC_OLLAMA)" \
+    fail "This ollama command has no --runner option (it arrived with Ollama $MLX_GEMMA4_OLLAMA)" \
       "update Ollama from its menu bar icon or ollama.com/download"
   elif grep -qi 'requires ollama version' "$log"; then
     fail "This model needs a newer Ollama than ${OLL_VER:-the one installed}" \
@@ -879,7 +877,7 @@ check_model() {
     fi
     if [ "$NO_MLX" = "1" ]; then
       warn "$MODEL is not pulled yet, and Ollama $OLL_VER cannot run it on MLX" \
-        "update Ollama to $REC_OLLAMA or later, then run this script with --pull"
+        "llm/scripts/install-ollama-macos.sh (installs $REC_OLLAMA), then run this script with --pull"
     else
       warn "$MODEL is not pulled yet (about ${NEED_GB} GB with headroom; ${FREE_GB:-?} GB free)" \
         "$(pull_cmd)   (or run this script with --pull)"
@@ -974,7 +972,7 @@ check_engine() {
     *,mlx,*)
       $verdict "You have the $label build, but this tag also has an MLX build, which runs faster on Apple silicon" "$(mlx_fix)" ;;
     *)
-      if [ -n "$OLL_VER" ] && ! ver_ge "$OLL_VER" "$REC_OLLAMA"; then
+      if [ -n "$OLL_VER" ] && ! ver_ge "$OLL_VER" "$MLX_GEMMA4_OLLAMA"; then
         $verdict "You have the $label build; Ollama $OLL_VER does not pull $MODEL as an MLX build by default" "$(mlx_fix)"
       elif [ -n "$AVAIL" ]; then
         $verdict "This tag offers no MLX build (only: $AVAIL), so it runs on $label" \
@@ -1136,7 +1134,7 @@ summary() {
     printf '  Ready. Start chatting with: ollama run %s\n' "$MODEL"
     if [ "$DO_TEST" = "0" ]; then printf '  Add --test to measure speed and GPU use.\n'; fi
   elif [ "$NO_MLX" = "1" ]; then
-    printf '  Update Ollama first (0.40.0 or later), then run this again with --pull.\n'
+    printf '  Install Ollama %s first (llm/scripts/install-ollama-macos.sh), then run this again with --pull.\n' "$REC_OLLAMA"
   else
     printf '  Ready to pull: %s (or run this with --pull)\n' "$(pull_cmd)"
   fi

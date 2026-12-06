@@ -15,7 +15,8 @@ Both share these settings (top of each script):
 | `REC_OLLAMA` | 0.40.21 | installed by the installer when the installed Ollama is below the minimum |
 | `MIN_RAM_GB` / `REC_RAM_GB` | 24 / 32 | verify script only |
 | `MODEL_GB_DEFAULT` / `DISK_HEADROOM_GB` | 19 / 5 | verify script only: free disk needed before a pull |
-| `TEAM_ID_FILE` | `~/.config/ollama-gemma4/team-id` | Ollama's Apple Team ID, saved by the installer and read by the verify script (`OLLAMA_EXPECTED_TEAM_ID` or `--team-id` override it) |
+| `KNOWN_TEAM_ID` | `3MU9H2V9Y9` | Ollama's Apple Team ID, read from the signature of the official v0.40.21 `Ollama-darwin.zip` (app, CLI and MLX library all carry it). Used when nothing else is set |
+| `TEAM_ID_FILE` | `~/.config/ollama-gemma4/team-id` | the ID the installer saved after verifying the app. Order of precedence: `--team-id`, `OLLAMA_EXPECTED_TEAM_ID`, this file, `KNOWN_TEAM_ID` |
 
 ## `install-ollama-macos.sh`
 
@@ -25,15 +26,17 @@ llm/scripts/install-ollama-macos.sh            # install 0.40.21 if Ollama.app i
 llm/scripts/install-ollama-macos.sh --force    # install 0.40.21 even if a newer-than-minimum Ollama is there
 ```
 
-Options: `--version X.Y.Z` (must be 0.40.0 or later), `--force`, `--team-id ID` (pin before installing), `--dir PATH` (default `/Applications`).
+Options: `--version X.Y.Z` (must be 0.40.0 or later), `--force`, `--team-id ID` (expected signer; default `KNOWN_TEAM_ID`), `--dir PATH` (default `/Applications`).
 
 What it does:
 1. Checks macOS 27+, Apple silicon (not under Rosetta), built-in tools, that the install folder is writable, and free disk. It reads the version of `Ollama.app` in the install folder. An `ollama` elsewhere on PATH (Homebrew, a copied binary) is reported but never counts as installed, because it cannot be checked as Ollama's notarized app.
-2. If `Ollama.app` is already 0.40.0 or later (and no `--force`), it does not reinstall. It verifies the installed app and saves its Team ID.
+2. If the `Ollama.app` in the install folder is already 0.40.0 or later (its version is read from `Info.plist`; an `ollama` elsewhere on PATH never counts), it does not reinstall. It verifies that app and saves its Team ID.
 3. Otherwise it downloads `Ollama-darwin.zip` and `sha256sum.txt` from the GitHub release and compares the SHA-256.
-4. It unpacks the zip and checks the app: intact code signature, Developer ID, bundle identifier `com.electron.ollama`, Gatekeeper notarization, a Team ID matching any pinned one, and a version matching the one asked for.
-5. It quits a running Ollama, keeps the old app as `Ollama.app.previous`, and copies the new one in. If the copied app fails its signature check, it puts the old one back.
+4. It unpacks the zip and checks the app: intact code signature, Developer ID, bundle identifier `com.electron.ollama`, Gatekeeper notarization, the expected Team ID, and the version in `Info.plist` matching the one asked for.
+5. It quits a running Ollama and moves the old app aside, to `Ollama.app.previous-<time>` in the install folder, then copies the new one in. It then moves the old app to the Trash. Nothing is deleted with `rm` before the new copy is in place. If the copy or its signature check fails, the old app is put back. If macOS refuses the move, the script stops before changing anything and names the fix (App Management permission for Terminal, or dragging the app to the Trash yourself).
 6. It opens Ollama, waits up to 30 s for the server, and writes the Team ID to `~/.config/ollama-gemma4/team-id` (mode 600).
+
+To see the Team ID on your Mac: `cat ~/.config/ollama-gemma4/team-id`, or `codesign -dv /Applications/Ollama.app 2>&1 | grep TeamIdentifier`.
 
 Any failure before step 5 stops with "Nothing was installed." Exit status: `0` done, `1` failure, `2` bad usage.
 
@@ -104,7 +107,7 @@ Script, `llm/scripts/verify-ollama-gemma4-macos.sh` (line numbers as committed; 
 
 | What | Lines | Function |
 | --- | --- | --- |
-| Settings: macOS, Ollama minimum/recommended, MLX tag, RAM, disk, Team ID file | 95-109 | settings |
+| Settings: macOS, Ollama minimum/recommended, MLX tag, RAM, disk, Team ID (known, saved) | 95-113 | settings |
 | Tag and `--runner` choice by Ollama version | 599-610 | `pick_model` |
 | Fix commands per version | 613-628 | `pull_cmd`, `mlx_fix` |
 | Version-based messages in section 3 | 478-492 | `check_install` |
@@ -138,7 +141,7 @@ Ollama source that these rely on, at [v0.40.21](https://github.com/ollama/ollama
 History: Gemma 4 arrived in v0.20.0 (`model/models/gemma4`), Gemma 4 on MLX in v0.21.0 (`x/models/gemma4`, safetensors only), and manifest lists, `--runner` and MLX by default in v0.40.0, which is why 0.40.0 is the minimum here.
 
 **What "verified" means here**
-- **Ollama app:** Apple's notarization and the Developer ID signature are the independent checks. Ollama's Team ID is not published in its public build files, so `install-ollama-macos.sh` saves the ID of the app it verified to `~/.config/ollama-gemma4/team-id`, and the verify script reads it on every run (or pin it yourself with `--team-id`). Any later change to the signer then fails.
+- **Ollama app:** Apple's notarization and the Developer ID signature are the independent checks. The Team ID the scripts expect (`3MU9H2V9Y9`) comes from the signature of the official GitHub release, the same source as the download, so it protects against a changed or substituted build after release, not against a compromised release. The certificate names the signer "Infra Technologies, Inc"; the scripts do not check that name, only the Team ID. Any later change of signer fails the check.
 - **Downloads:** `--verify-file` compares a `.dmg`, `.zip` or `.tgz` with the `sha256sum.txt` attached to the GitHub release, then checks Apple's signature and notarization. The checksum and the file both come from GitHub, which is why the Apple check matters.
 - **Model:** Ollama stores each model file under its own SHA-256 hash, so re-hashing proves no file changed since the pull. Comparing the manifest with `registry.ollama.ai` confirms it is the published `gemma4:26b`. A mismatch usually means the tag was updated, and the script tells you to pull again.
 

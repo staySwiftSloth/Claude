@@ -5,6 +5,8 @@ Two scripts for running Gemma 4 on Ollama's MLX engine on an Apple silicon Mac. 
 1. `install-ollama-macos.sh` installs a verified Ollama and saves its Team ID.
 2. `verify-ollama-gemma4-macos.sh` checks the Mac, Ollama and the model, and downloads the MLX build.
 
+For a Windows PC (Intel Core Ultra 9 185H with built-in Arc graphics), see [Windows](#windows) at the end: `install-ollama-windows.ps1` and `verify-ollama-gemma4-windows.ps1` do the same jobs with Windows tools.
+
 Both share these settings (top of each script):
 
 | Setting | Value | Meaning |
@@ -162,3 +164,73 @@ History: Gemma 4 arrived in v0.20.0 (`model/models/gemma4`), Gemma 4 on MLX in v
 **Testing:** linted with ShellCheck and run on Linux against stand-ins for the macOS commands (`sw_vers`, `sysctl`, `codesign`, `spctl`, `osascript`), a stand-in `ollama` that records its arguments and "downloads" a prepared model store, and a fake Ollama/registry/GitHub server. The model stores are real content-addressed files (a manifest list, its MLX child manifest, a config and tensor files), including a weight file that starts with `{` and names a digest, to prove it is not read as a manifest. Everything ran under **bash 3.2.57 built from Apple's open-source bash** (the shell macOS runs as `/bin/bash`), and the pull scenarios were repeated under bash 5. Scenarios (all on a stand-in macOS 27.1, plus one on 26.2 that fails; the latest runs also used BWK awk and a POSIX-only sed, as on macOS): `gemma4:e2b-mlx` healthy, pulled with `pull --runner mlx gemma4:e2b-mlx`, a corrupted weight file, 8 GB RAM (warn) and 4 GB (fail), and `--test`; `--model gemma4:26b` at 36 GB and 24 GB; MLX copy healthy; Team ID read from the saved file, matching and not matching; a 0.30.1 CLI failing the 0.40.0 minimum and pointing to the installer; 0.40.3 passing with the 0.40.21 recommendation; `--pull` on 0.40.3 (arguments `pull --runner mlx gemma4:26b`) and from an old GGUF copy; the three pull errors (no compatible manifest, MLX runtime missing, digest mismatch); a missing and a corrupted weight file; registry with no MLX build; no MLX library, and a Metal 4-only library on macOS 15 and 26; a pull that stores nothing; the earlier cases (corrupted GGUF, bad or unsigned downloads, wrong Team ID, Ollama missing, `--offline`, bad options). Only the shell matched a Mac in those runs: `sed`, `stat`, `date` and the macOS tools were still Linux versions or stand-ins, and no real download happened. The installer was tested the same way, with a fake GitHub release (a zip and `sha256sum.txt`): 0.33.0 upgraded to 0.40.21 with the Team ID saved (mode 600); 0.40.21 already there, not reinstalled but verified and pinned; nothing installed with only a PATH `ollama`; `--force`; macOS 15.5 refused; Rosetta refused; a pinned Team ID that does not match (old app left in place); a tampered zip (SHA mismatch); an unnotarized and a broken-signature app; `--version 0.39.0` refused. The read-only install folder case could not be tested because the sandbox runs as root. Neither script has been run on a real Mac yet, so treat the first runs on the M3 Pro as the real test.
 
 **Assumptions to recheck as Ollama changes:** the 0.40.0 minimum was read from Ollama's source at the release tag (manifest lists, `--runner` and MLX by default). macOS 27 is this setup's own requirement; Ollama's MLX engine itself needs macOS 26 for Metal 4 libraries. That `gemma4:26b` carries an MLX variant comes from the v0.40.0 release notes and the ollama.com tag pages (`gemma4:26b-mlx` is listed at 18 GB); checked against the live registry on 2026-12-06: `registry.ollama.ai/v2/library/gemma4/manifests/26b` is a manifest list with two variants, `llamacpp` (gguf) and `mlx` (safetensors), and the separate `gemma4:26b-mlx` tag is a plain MLX manifest of 1,072 files, 18.3 GB. The script still checks the registry live on your Mac and says so if the MLX variant disappears. The `--runner` flag is hidden, so it could be renamed. The signing identifiers (`com.electron.ollama`, `ai.ollama.ollama`) and the model store layout (`manifests/` and `manifests-v2/`) come from Ollama's source code.
+
+## Windows
+
+Two PowerShell scripts do the same jobs on a Windows x64 PC. They were written for an Intel Core Ultra 9 185H with 32 GB RAM and built-in Intel Arc graphics (8 Xe-cores). They run in the Windows PowerShell 5.1 that ships with Windows, or in PowerShell 7, and use only built-in tools: `curl.exe`, `Get-FileHash`, `Get-AuthenticodeSignature` and `Get-CimInstance`.
+
+What changes from macOS:
+
+| macOS | Windows |
+| --- | --- |
+| `Ollama-darwin.zip`, copied to `/Applications` | `OllamaSetup.exe` (Inno Setup), run silently. It installs per user to `%LOCALAPPDATA%\Programs\Ollama` with no admin rights, and adds that folder to the user PATH |
+| codesign, Developer ID, Team ID `3MU9H2V9Y9` | Authenticode: the signature must be `Valid` (file unchanged, chain trusted), timestamped, and the signer must be `CN=Ollama Inc., O=Ollama Inc.` (DigiCert EV code signing). Every `.exe` and `.dll` in the v0.40.21 release carries it |
+| Gatekeeper notarization | none on Windows; the Authenticode signature is the independent check |
+| Team ID saved to `~/.config/ollama-gemma4/team-id` | publisher saved to `%LOCALAPPDATA%\ollama-gemma4\publisher.txt` |
+| MLX build, `--runner mlx`, default `gemma4:e2b-mlx` | GGUF build, runner `llamacpp`, default `gemma4:e4b` (6.6 GB). It runs on the Arc iGPU through Ollama's Vulkan engine (`lib\ollama\vulkan\ggml-vulkan.dll`) |
+| unified memory | the iGPU can use about half the RAM as shared GPU memory, about 16 GB of 32 |
+| `~/.ollama/logs/server.log` | `%LOCALAPPDATA%\Ollama\server.log` |
+
+Run them from the repository folder. `-ExecutionPolicy Bypass` lets an unsigned script from a cloned repository run for this one command only:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File llm\scripts\install-ollama-windows.ps1
+powershell -ExecutionPolicy Bypass -File llm\scripts\verify-ollama-gemma4-windows.ps1 -Pull -Test
+```
+
+Each script has built-in help: add `-Help`.
+
+### `install-ollama-windows.ps1`
+
+Options: `-Version X.Y.Z` (default: the latest GitHub release, or 0.40.21 if GitHub cannot be reached), `-Force`, `-Publisher NAME`, `-InstallDir PATH`, `-Trace`.
+
+1. Checks Windows 10/11 (build 10240+), an x64 processor (not ARM), free disk, and which Ollama is installed. It reads the version from the installer's uninstall entry in `HKCU\...\Uninstall\{44E83376-CE68-45EB-8FC1-393500EB558C}_is1`, or from `ollama.exe --version`.
+2. If Ollama 0.40.0 or later is already installed and `-Force` is not given, it does not reinstall. It checks the signatures of `ollama app.exe` and `ollama.exe`, saves the publisher, and stops.
+3. Otherwise it downloads `OllamaSetup.exe` and `sha256sum.txt` from the GitHub release and compares the SHA-256.
+4. It checks the Authenticode signature: `Valid`, timestamped, and signed by the expected publisher. It notes whether the certificate is the one on v0.40.21 (thumbprint `716CD3BC8C02361431A18F56F98C72DE88066103`). A renewed certificate is fine as long as the publisher is the same. It also checks the installer's version number.
+5. It quits Ollama and runs `OllamaSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=...`, which upgrades in place. It then re-checks the signatures of the installed programs and the version, and waits for the server, starting `ollama app.exe` if needed.
+6. It saves the publisher. Open a new terminal afterwards so `ollama` is on the PATH.
+
+Order of precedence for the expected publisher (both scripts): `-Publisher`, `OLLAMA_EXPECTED_PUBLISHER`, the saved file, then `Ollama Inc.`. A different signer fails, and nothing is installed.
+
+### `verify-ollama-gemma4-windows.ps1`
+
+Options: `-Model NAME` (default `gemma4:e4b`), `-Pull`, `-Test`, `-Quick` (skip re-hashing the model files and check only the two programs' signatures), `-VerifyFile PATH`, `-Release vX.Y.Z`, `-Publisher NAME`, `-Offline`, `-Trace`.
+
+1. **System**: the Windows version, CPU and RAM. It checks the GPU: that it is Intel Arc, its driver version, and that the driver is less than a year old. It also checks for the Vulkan loader (`System32\vulkan-1.dll`), whether an NVIDIA GPU is present (Ollama would use CUDA on it instead), and whether the model fits in the shared GPU memory (half of RAM). It reports mains or battery power, the power plan, and the model folder (`OLLAMA_MODELS` or `%USERPROFILE%\.ollama\models`) with its free disk.
+2. **Tools**: `curl.exe` and `Get-AuthenticodeSignature`.
+3. **Ollama**: installed by the installer, and the `ollama` on PATH is that copy. Every `.exe` and `.dll` under the install folder must be validly signed by the pinned publisher; the Inno Setup uninstaller `unins000.exe` is skipped because it is written at install time. It also checks the version (0.40.0 or later; 0.40.21 tested), that the Vulkan engine is present, and that no environment variable turns it off (`OLLAMA_VULKAN=0`, `GGML_VK_VISIBLE_DEVICES=-1`). It compares the version with the latest release.
+4. **Server**: `/api/version`, a warning if `OLLAMA_HOST` exposes it to the network, and the devices Ollama found when it last started. These come from the `msg="inference compute"` lines in `server.log`, for example `library=Vulkan description="Intel(R) Arc(TM) Graphics" type=iGPU total="16.0 GiB"`. If it found only the CPU, the script warns.
+5. **Model**: the same checks as on macOS (family, engine, registry digest, every blob re-hashed against its SHA-256 name). `-Pull` streams `POST /api/pull` with `"runner": "llamacpp"`, the same as `ollama pull --runner llamacpp gemma4:e4b`, so only the GGUF build is downloaded. A `-mlx` tag fails, because MLX runs only on Apple silicon.
+6. **Test** (`-Test`): generates 64 tokens and reports tokens/s (it warns below 5), the share of the model on the GPU (from `/api/ps`), the engine, and `offloaded N/M layers to GPU` from `server.log`.
+
+Per-model figures on Windows (GGUF downloads from the [ollama.com tag list](https://ollama.com/library/gemma4/tags)). "Fits on the iGPU" means the weights plus about 1.5 GB of context fit in the roughly 16 GB of shared GPU memory on a 32 GB PC:
+
+| Model | Download | Min RAM | Recommended RAM | Fits on the iGPU (32 GB PC) |
+| --- | --- | --- | --- | --- |
+| `gemma4:e2b` | about 5 GB | 8 GB | 16 GB | yes |
+| `gemma4:e4b` (default) | 6.6 GB | 12 GB | 16 GB | yes |
+| `gemma4:12b` / `12b-it-qat` | 7.7–8.0 / 7.2 GB | 16 GB | 24 GB | yes |
+| `gemma4:26b` / `26b-a4b-it-qat` | 16–17 / 16 GB | 24 GB | 32 GB | no: part of it runs on the CPU |
+| `gemma4:31b` / `31b-it-qat` | 19–20 / 19 GB | 32 GB | 48 GB | no |
+
+`-VerifyFile` checks a downloaded `OllamaSetup.exe` or `ollama-windows-amd64.zip` before you install it. It compares the SHA-256 with the release's `sha256sum.txt`, then checks the Authenticode signature of the installer, or of every `.exe` and `.dll` inside the zip.
+
+Exit status for both scripts: `0` no failures, `1` at least one FAIL, `2` bad usage.
+
+To check a signature by hand:
+
+```powershell
+Get-AuthenticodeSignature "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" | Format-List Status, SignerCertificate, TimeStamperCertificate
+Get-FileHash -Algorithm SHA256 $HOME\Downloads\OllamaSetup.exe
+```

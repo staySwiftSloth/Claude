@@ -8,8 +8,8 @@
 #
 #   1. Checks   macOS MIN_MACOS_MAJOR or later, Apple silicon (not Rosetta),
 #               free disk, which Ollama is installed now
-#   2. Download Ollama-darwin.zip for REC_OLLAMA from the GitHub release, and
-#               its sha256sum.txt; the SHA-256 must match
+#   2. Download Ollama-darwin.zip from the latest GitHub release (or --version),
+#               and its sha256sum.txt; the SHA-256 must match
 #   3. Verify   intact code signature, Apple Developer ID, bundle identifier,
 #               Gatekeeper notarization, Team ID (must match a pinned one)
 #   4. Install  quits Ollama, moves the old app aside (never deletes files
@@ -27,7 +27,8 @@
 # Written for the bash 3.2 that ships with macOS; uses only built-in tools.
 #
 # Usage: install-ollama-macos.sh [options]
-#   --version X.Y.Z   release to install (default: REC_OLLAMA)
+#   --version X.Y.Z   release to install (default: the latest GitHub release;
+#                     REC_OLLAMA if GitHub cannot be reached)
 #   --force           install even if the installed Ollama meets the minimum
 #   --team-id ID      Apple Team ID the download must be signed with
 #                     (default: --team-id, OLLAMA_EXPECTED_TEAM_ID, the saved
@@ -47,7 +48,7 @@
 
 MIN_MACOS_MAJOR=27
 MIN_OLLAMA="0.40.0"     # ollama pull takes --runner mlx (used for gemma4:e2b-mlx)
-REC_OLLAMA="0.40.21"    # the release this installs by default
+REC_OLLAMA="0.40.21"    # the release tested with these scripts; fallback if "latest" cannot be resolved
 MIN_FREE_GB=2           # the app is about 1 GB unpacked
 TEAM=""
 APP_ID="com.electron.ollama"
@@ -68,6 +69,7 @@ if [ -z "$EXPECTED_TEAM_ID" ]; then EXPECTED_TEAM_ID=$KNOWN_TEAM_ID; TEAM_ID_SRC
 
 # Overridable for mirrors and testing.
 GH_DL="${OLLAMA_GITHUB_DOWNLOAD:-https://github.com/ollama/ollama/releases/download}"
+GH_LATEST="${OLLAMA_GITHUB_LATEST:-https://github.com/ollama/ollama/releases/latest}"
 RAW_HOST=${OLLAMA_HOST:-127.0.0.1:11434}
 
 # ------------------------------------------------------------------ output --
@@ -180,7 +182,17 @@ if [ "${DEBUG:-0}" = "1" ]; then
   PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
   set -x
 fi
-VERSION=${VERSION:-$REC_OLLAMA}
+VERSION_NOTE=""
+if [ -z "$VERSION" ]; then
+  # /releases/latest redirects to /releases/tag/vX.Y.Z (pre-releases are skipped).
+  latest_url=$(curl -fsSL --max-time 20 -o /dev/null -w '%{url_effective}' "$GH_LATEST" 2>/dev/null) || latest_url=""
+  latest=${latest_url##*/}; latest=${latest#v}
+  if [[ $latest =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    VERSION=$latest; VERSION_NOTE="latest release from $GH_LATEST"
+  else
+    VERSION=$REC_OLLAMA; VERSION_NOTE="could not read the latest release from GitHub; using the tested $REC_OLLAMA"
+  fi
+fi
 if ! [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf 'Invalid version: %s\n' "$VERSION" >&2; exit 2; fi
 if ! [[ $EXPECTED_TEAM_ID =~ ^[A-Z0-9]*$ ]]; then printf 'Invalid Team ID: %s\n' "$EXPECTED_TEAM_ID" >&2; exit 2; fi
 if [ "$(uname -s)" != "Darwin" ]; then printf 'This script is for macOS.\n' >&2; exit 2; fi
@@ -197,6 +209,7 @@ printf '%sInstall Ollama %s for macOS%s (%s)\n' "$C_BOLD" "$VERSION" "$C_OFF" "$
 # ------------------------------------------------------------- 1. Checks --
 
 section "1. Checks"
+[ -z "$VERSION_NOTE" ] || info "Version $VERSION: $VERSION_NOTE"
 os_ver=$(sw_vers -productVersion 2>/dev/null)
 if [ "${os_ver%%.*}" -ge "$MIN_MACOS_MAJOR" ] 2>/dev/null; then
   pass "macOS $os_ver (this setup expects macOS $MIN_MACOS_MAJOR or later)"

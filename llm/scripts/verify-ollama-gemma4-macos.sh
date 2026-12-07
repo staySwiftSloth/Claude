@@ -2,7 +2,7 @@
 #
 # verify-ollama-gemma4-macos.sh
 #
-# Checks that a Mac is ready to run Gemma 4 26B-A4B in Ollama on Apple's MLX
+# Checks that a Mac is ready to run Gemma 4 (default: the small E2B build) in Ollama on Apple's MLX
 # engine, downloads the MLX build that the installed Ollama can run (--pull),
 # and verifies where Ollama and the model came from:
 #
@@ -20,8 +20,10 @@
 #   6. Test     (only with --test) loads the model, measures tokens/second,
 #               how much of it runs on the GPU and which engine served it
 #
-# The build it uses on Apple silicon: MLX_GEMMA4_MODEL (gemma4:26b), pulled
-# with --runner mlx so the pull fails rather than fall back to the GGUF build.
+# The build it uses on Apple silicon: MLX_GEMMA4_MODEL (gemma4:e2b-mlx, 7.5 GB),
+# pulled with --runner mlx so the pull fails rather than fetch a GGUF build.
+# --model gemma4:26b (or e4b, 12b, 31b) checks a bigger size, with its own RAM
+# and disk figures (see sizes_for).
 # That needs Ollama MIN_OLLAMA (0.40.0) or later; below it the script fails and
 # points to install-ollama-macos.sh, which installs REC_OLLAMA (0.40.21).
 #
@@ -30,7 +32,7 @@
 # with macOS; it needs nothing that macOS does not already include.
 #
 # Usage: verify-ollama-gemma4-macos.sh [options]
-#   --model NAME        model to check (default: gemma4:26b, MLX build)
+#   --model NAME        model to check (default: gemma4:e2b-mlx, the small MLX build)
 #   --pull              pull the model if it is missing, or if a GGUF copy
 #                       is stored where the MLX build was picked
 #   --test              run a short prompt and report speed and GPU use
@@ -80,12 +82,13 @@
 #   Download checks ...... Ollama hashes every file as it downloads and
 #                          deletes any that does not match its SHA-256
 #                          (server/images.go verifyBlob, transfer/download.go)
-#   16-19 GB for gemma4:26b and 18 GB for gemma4:26b-mlx come from the
-#   ollama.com tag page.
+#   Model sizes come from the ollama.com tag page and registry manifests:
+#   gemma4:e2b-mlx 7.5 GB (2073 files, plain MLX manifest), gemma4:26b 16-19 GB,
+#   gemma4:26b-mlx 18 GB.
 
 # ---------------------------------------------------------------- settings --
 
-MODEL="gemma4:26b"
+MODEL="gemma4:e2b-mlx"
 MODEL_AUTO=1   # pick the MLX build for the installed Ollama; 0 once --model is given
 DO_PULL=0
 DO_TEST=0
@@ -105,13 +108,15 @@ fi
 if [ -z "$EXPECTED_TEAM_ID" ]; then EXPECTED_TEAM_ID=$KNOWN_TEAM_ID; TEAM_ID_SRC="Ollama's known Team ID"; fi
 
 MIN_MACOS_MAJOR=27
-MIN_OLLAMA="0.40.0"           # required: gemma4:26b has an MLX variant and pull takes --runner
+MIN_OLLAMA="0.40.0"           # required: ollama pull takes --runner mlx
 MLX_GEMMA4_OLLAMA="0.40.0"    # Gemma 4 on MLX for this setup (same as the minimum)
-MLX_GEMMA4_MODEL="gemma4:26b" # the tag pulled with --runner mlx
+MLX_GEMMA4_MODEL="gemma4:e2b-mlx" # the tag pulled with --runner mlx (small build, 7.5 GB)
 REC_OLLAMA="0.40.21"          # recommended; what install-ollama-macos.sh installs
-MIN_RAM_GB=24
-REC_RAM_GB=32
-MODEL_GB_DEFAULT=19
+# RAM and download size for the default build; sizes_for sets them per model.
+MIN_RAM_GB=8
+REC_RAM_GB=16
+MODEL_GB_DEFAULT=8
+SMALLER_HINT="E2B is the smallest Gemma 4 build: close other apps to free memory"
 DISK_HEADROOM_GB=5
 SLOW_TOKS=10
 APP_ID="com.electron.ollama"
@@ -218,6 +223,20 @@ set_model() {
   FULL="$BASE:$TAG"
   MLX_ALT=""
   if [ "$BASE" = "gemma4" ] && [ "$TAG" = "26b" ]; then MLX_ALT="gemma4:26b-mlx"; fi
+  sizes_for
+}
+
+# sizes_for: model download size (GB), minimum and recommended RAM (GB) for
+# the model being checked. Sizes from the ollama.com gemma4 tag page.
+sizes_for() {
+  case $BASE:$TAG in
+    gemma4:e2b*) MODEL_GB_DEFAULT=8;  MIN_RAM_GB=8;  REC_RAM_GB=16; SMALLER_HINT="E2B is the smallest Gemma 4 build: close other apps to free memory" ;;
+    gemma4:e4b*|gemma4:latest)
+                 MODEL_GB_DEFAULT=10; MIN_RAM_GB=12; REC_RAM_GB=16; SMALLER_HINT="use gemma4:e2b-mlx" ;;
+    gemma4:12b*) MODEL_GB_DEFAULT=8;  MIN_RAM_GB=16; REC_RAM_GB=24; SMALLER_HINT="use gemma4:e4b-mlx or gemma4:e2b-mlx" ;;
+    gemma4:26b*) MODEL_GB_DEFAULT=19; MIN_RAM_GB=24; REC_RAM_GB=32; SMALLER_HINT="use a smaller Gemma 4 size (e4b-mlx or 12b-mlx)" ;;
+    gemma4:31b*) MODEL_GB_DEFAULT=20; MIN_RAM_GB=32; REC_RAM_GB=48; SMALLER_HINT="use gemma4:26b or a smaller size" ;;
+  esac
 }
 
 # -------------------------------------------------------------- arguments --
@@ -368,7 +387,7 @@ check_system() {
     IS_ARM=1
     pass "Apple silicon: ${chip:-arm64}"
   else
-    fail "Intel Mac ($arch): Ollama runs CPU-only, far too slow for a 26B model"
+    fail "Intel Mac ($arch): Ollama runs CPU-only, and its MLX engine needs Apple silicon"
   fi
 
   mem=$(sysctl -n hw.memsize 2>/dev/null)
@@ -376,10 +395,10 @@ check_system() {
   if ((RAM_GB >= REC_RAM_GB)); then
     pass "$RAM_GB GB unified memory (enough for the model and Ollama's MLX engine)"
   elif ((RAM_GB >= MIN_RAM_GB)); then
-    warn "$RAM_GB GB unified memory: the 16-19 GB model fits, with little room for context" \
-      "close other apps, or use a smaller Gemma 4 size (E4B or 12B)"
+    warn "$RAM_GB GB unified memory: the ~$MODEL_GB_DEFAULT GB model fits, with little room for context" \
+      "$SMALLER_HINT"
   else
-    fail "$RAM_GB GB unified memory is not enough for $MODEL" "use a smaller Gemma 4 size (E4B or 12B)"
+    fail "$RAM_GB GB unified memory is not enough for $MODEL (needs $MIN_RAM_GB GB)" "$SMALLER_HINT"
   fi
 
   wired=$(sysctl -n iogpu.wired_limit_mb 2>/dev/null)
@@ -609,7 +628,7 @@ pick_model() {
   if ver_ge "$OLL_VER" "$MLX_GEMMA4_OLLAMA"; then
     if [ "$MODEL_AUTO" = "1" ]; then set_model "$MLX_GEMMA4_MODEL"; fi
     PULL_RUNNER=mlx
-    PICK_NOTE="Ollama $OLL_VER: $MODEL is pulled with --runner mlx, so only the MLX build is downloaded, never the GGUF one"
+    PICK_NOTE="Ollama $OLL_VER: $MODEL is pulled with --runner mlx, so the pull downloads only an MLX build and fails rather than fetch a GGUF one"
   elif [ "$MODEL_AUTO" = "1" ]; then
     NO_MLX=1
     PICK_NOTE="Ollama $OLL_VER is older than $MLX_GEMMA4_OLLAMA, so it cannot pull the MLX build of $MLX_GEMMA4_MODEL"
@@ -1013,7 +1032,7 @@ check_test() {
     toks=$(awk -v c="$count" -v d="$dur" 'BEGIN { printf "%.1f", c / (d / 1e9) }')
     pass "Generated $count tokens at $toks tokens/s (load $(awk -v l="${load:-0}" 'BEGIN { printf "%.1f", l / 1e9 }') s)"
     if awk -v t="$toks" -v s="$SLOW_TOKS" 'BEGIN { exit !(t < s) }'; then
-      warn "Slower than expected (rough estimate for an M3 Pro: 25-35 tokens/s)" \
+      warn "Slower than expected (below $SLOW_TOKS tokens/s)" \
         "check Low Power Mode, close memory-heavy apps, and see GPU use below"
     fi
   elif [ "${len:-0}" -gt 0 ] 2>/dev/null; then

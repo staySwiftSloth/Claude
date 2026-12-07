@@ -83,7 +83,7 @@ Google's Gemma docs list Hugging Face and Kaggle for the weights, and Ollama and
 | Gemini API | `gemma-4-26b-a4b-it` | Hosted use, no download |
 | Hugging Face, community MLX | `mlx-community/gemma-4-26b-a4b-it-4bit` (about 15.4 GB), `lmstudio-community/gemma-4-26B-A4B-it-MLX-4bit` | mlx-lm or LM Studio only. Ollama could not pull MLX models from Hugging Face in [issue #20170](https://github.com/ollama/ollama/issues/20170) |
 
-Vertex AI hosting was not confirmed. Weight memory is about 57.7 GB at BF16, 28.8 GB at 8-bit and 14.4 GB at 4-bit. The Mac script (`llm/scripts/verify-ollama-gemma4-macos.sh --pull`) downloads and verifies the Ollama MLX build.
+Vertex AI hosting was not confirmed. Weight memory is about 57.7 GB at BF16, 28.8 GB at 8-bit and 14.4 GB at 4-bit. The Mac script (`llm/scripts/verify-ollama-gemma4-macos.sh --model gemma4:26b --pull`; without `--model` it uses the small `gemma4:e2b-mlx`) downloads and verifies the Ollama MLX build.
 
 ### What Google AI Pro adds (US$19.99/month)
 
@@ -116,7 +116,7 @@ Too big for either machine: Qwen4-35B-A3B (needs \~37 GB at Q4, released 3 Dec 2
 ### MacBook M3 Pro (main host)
 
 1. Install [Ollama](https://ollama.com) (v0.40 or later, so Gemma 4 runs on MLX by default; if you pulled `gemma4:26b` on an older version, pull it again) and [LM Studio](https://lmstudio.ai). [`scripts/install-ollama-macos.sh`](scripts/install-ollama-macos.sh) installs Ollama 0.40.21 when Ollama is missing or older than 0.40.0. It first checks the download against the release checksums and confirms Apple's signature and notarization, then saves Ollama's Team ID for later checks. It expects macOS 27 or later.
-   Afterwards, run the same script with `--pull --test` to check the install, pull Gemma 4 26B-A4B, re-hash its files and measure speed (details in [scripts/README.md](scripts/README.md)).
+   Afterwards, run [`scripts/verify-ollama-gemma4-macos.sh`](scripts/verify-ollama-gemma4-macos.sh) `--pull --test` to check the install, pull the small MLX build `gemma4:e2b-mlx` (7.5 GB), re-hash its files and measure speed. Add `--model gemma4:26b` for Gemma 4 26B-A4B (details in [scripts/README.md](scripts/README.md)).
 2. Pull a first model: `ollama run gemma4:26b`, then `ollama pull qwen3.6:35b-a3b` and `ollama pull gpt-oss:20b`. Check exact tags on the Ollama library page.
 3. Optional: let the GPU use more memory, for example `sudo sysctl iogpu.wired_limit_mb=30720` (resets on reboot; leave \~6 GB for macOS).
 4. Point a chat UI (Open WebUI or Jan) or IDE plugin (Continue, Cline) at `http://localhost:11434`. To reach it from the Windows laptop, set `OLLAMA_HOST=0.0.0.0` and use the Mac's LAN address.

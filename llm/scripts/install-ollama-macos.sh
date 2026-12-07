@@ -46,7 +46,7 @@
 # ---------------------------------------------------------------- settings --
 
 MIN_MACOS_MAJOR=27
-MIN_OLLAMA="0.40.0"     # gemma4:26b has an MLX variant and pull takes --runner
+MIN_OLLAMA="0.40.0"     # ollama pull takes --runner mlx (used for gemma4:e2b-mlx)
 REC_OLLAMA="0.40.21"    # the release this installs by default
 MIN_FREE_GB=2           # the app is about 1 GB unpacked
 TEAM=""
